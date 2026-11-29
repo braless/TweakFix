@@ -4,7 +4,13 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AVFoundation/AVFoundation.h>
 #import <Security/Security.h>
+#import <CoreSpotlight/CoreSpotlight.h>
+#import <MobileCoreServices/MobileCoreServices.h>
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 140000
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#endif
 #import <objc/message.h>
+#import <objc/runtime.h>
 #include <substrate.h>
 #include <objc/message.h>
 #include <stdarg.h>
@@ -17,6 +23,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
 
 // 微信插件收纳接口（微信->我->插件）
 @interface WCPluginsMgr : NSObject
@@ -26,43 +34,117 @@
 @end
 
 static NSString *const kBlockedText = @"请求已被拦截";
-static NSString *const kSwitchKey = @"APIBlockerEnabled";
-static NSString *const kURLsKey = @"APIBlockerURLs";
-static NSString *const kDisabledURLsKey = @"APIBlockerDisabledURLs";
-static NSString *const kHideBrowserURLKey = @"APIBlockerHideBrowserURL";
-static NSString *const kResponseTypeKey = @"APIBlockerResponseType";
-static NSString *const kResponseBodyKey = @"APIBlockerResponseBody";
+static NSString *const kSwitchKey = @"TweakFixEnabled";
+static NSString *const kURLsKey = @"TweakFixURLs";
+static NSString *const kDisabledURLsKey = @"TweakFixDisabledURLs";
+static NSString *const kHideBrowserURLKey = @"TweakFixHideBrowserURL";
+static NSString *const kResponseTypeKey = @"TweakFixResponseType";
+static NSString *const kResponseBodyKey = @"TweakFixResponseBody";
 static NSString *const kResponseTypeEmpty = @"empty";
-static NSString *const kOldCardPageKey = @"APIBlockerOldCardPage";
-static NSString *const kOldCardPageClassKey = @"APIBlockerOldCardPageClass";
-static NSString *const kForceCallKitKey = @"APIBlockerForceCallKit";
-static NSString *const kBlockPatKey = @"APIBlockerBlockPat";
-static NSString *const kBlockGroupUndoneKey = @"APIBlockerBlockGroupUndone";
-static NSString *const kPatOverridesKey = @"APIBlockerPatOverrides";
-static NSString *const kGroupUndoneOverridesKey = @"APIBlockerGroupUndoneOverrides";
-static NSString *const kLogEnabledKey = @"APIBlockerLogEnabled";
-static NSString *const kCallKitHideNameKey = @"APIBlockerCallKitHideName";
-static NSString *const kCallKitCustomNameKey = @"APIBlockerCallKitCustomName";
-static NSString *const kCallKitHideIconKey = @"APIBlockerCallKitHideIcon";
-static NSString *const kShowPayBalanceKey = @"APIBlockerShowPayBalance";
-static NSString *const kBlockServiceArticleKey = @"APIBlockerBlockServiceArticle";
-static NSString *const kMarkBrandReadKey = @"APIBlockerMarkBrandRead";
-static NSString *const kMarkBrandReadTipKey = @"APIBlockerMarkBrandReadTip";
-static NSString *const kMarkBrandReadTipTextKey = @"APIBlockerMarkBrandReadTipText";
-static NSString *const kAutoMarkBrandReadKey = @"APIBlockerAutoMarkBrandRead";
-static NSString *const kAutoMarkBrandReadLastKey = @"APIBlockerAutoMarkBrandReadLast";
-static NSString *const kMainReadKey = @"APIBlockerMainRead";
-static NSString *const kMainReadSpeedKey = @"APIBlockerMainReadSpeed";
-static NSString *const kLiquidTabBarKey = @"APIBlockerLiquidTabBar";
-static NSString *const kLiquidScrollHideKey = @"APIBlockerLiquidScrollHide";
-static NSString *const kLiquidGlassIntensityKey = @"APIBlockerLiquidGlassIntensity";
-static NSString *const kTopLiquidKey = @"APIBlockerTopLiquid";
-static NSString *const kTabBarOffsetKey = @"APIBlockerTabBarOffset";
-static NSString *const kTabBarOffsetValueKey = @"APIBlockerTabBarOffsetValue";
+static NSString *const kOldCardPageKey = @"TweakFixOldCardPage";
+static NSString *const kOldCardPageClassKey = @"TweakFixOldCardPageClass";
+static NSString *const kForceCallKitKey = @"TweakFixForceCallKit";
+static NSString *const kIgnoreCallKitReconfirmKey = @"TweakFixIgnoreCallKitReconfirm";
+static NSString *const kSpotlightContactsKey = @"TweakFixSpotlightContacts";
+static NSString *const kSpotlightSelfHealKey = @"TweakFixSpotlightSelfHeal";
+static NSString *const kOpenUrlSchemeKey = @"TweakFixOpenUrlScheme";
+static NSString *const kBlockRevokeKey = @"TweakFixBlockRevoke";
+static NSString *const kBlockRevokeTipKey = @"TweakFixBlockRevokeTip";
+static NSString *const kBlockPatKey = @"TweakFixBlockPat";
+static NSString *const kBlockGroupUndoneKey = @"TweakFixBlockGroupUndone";
+static NSString *const kPatOverridesKey = @"TweakFixPatOverrides";
+static NSString *const kGroupUndoneOverridesKey = @"TweakFixGroupUndoneOverrides";
+static NSString *const kLogEnabledKey = @"TweakFixLogEnabled";
+static NSString *const kCallKitHideNameKey = @"TweakFixCallKitHideName";
+static NSString *const kCallKitCustomNameKey = @"TweakFixCallKitCustomName";
+static NSString *const kCallKitHideIconKey = @"TweakFixCallKitHideIcon";
+static NSString *const kCallDNDEnabledKey = @"TweakFixCallDNDEnabled";
+static NSString *const kCallDNDRejectModeKey = @"TweakFixCallDNDRejectMode";
+static NSString *const kCallDNDAutoReplyKey = @"TweakFixCallDNDAutoReply";
+static NSString *const kShowPayBalanceKey = @"TweakFixShowPayBalance";
+static NSString *const kBlockServiceArticleKey = @"TweakFixBlockServiceArticle";
+static NSString *const kMarkBrandReadKey = @"TweakFixMarkBrandRead";
+static NSString *const kMarkBrandReadTipKey = @"TweakFixMarkBrandReadTip";
+static NSString *const kMarkBrandReadTipTextKey = @"TweakFixMarkBrandReadTipText";
+static NSString *const kAutoMarkBrandReadKey = @"TweakFixAutoMarkBrandRead";
+static NSString *const kAutoMarkBrandReadLastKey = @"TweakFixAutoMarkBrandReadLast";
+static NSString *const kMainReadKey = @"TweakFixMainRead";
+static NSString *const kMainReadSpeedKey = @"TweakFixMainReadSpeed";
+static NSString *const kLiquidTabBarKey = @"TweakFixLiquidTabBar";
+static NSString *const kLiquidScrollHideKey = @"TweakFixLiquidScrollHide";
+static NSString *const kLiquidGlassIntensityKey = @"TweakFixLiquidGlassIntensity";
+static NSString *const kTopLiquidKey = @"TweakFixTopLiquid";
+static NSString *const kTabBarOffsetKey = @"TweakFixTabBarOffset";
+static NSString *const kTabBarOffsetValueKey = @"TweakFixTabBarOffsetValue";
 static NSString *const kPluginVersion = @"1.2.54";
 
+
+// 兼容旧版本配置：旧前缀用拼接方式构造，源码里不保留旧命名。
+// 老用户升级后设置不会丢；只在新 key 没有值时回填，不删除旧值。
+static void TweakFixMigrateLegacyDefaults(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        NSString *legacyPrefix = [@"API" stringByAppendingString:@"Blocker"];
+        NSDictionary<NSString *, NSString *> *keyMap = @{        @"TweakFixAutoMarkBrandRead": @"TweakFixAutoMarkBrandRead",
+        @"TweakFixAutoMarkBrandReadLast": @"TweakFixAutoMarkBrandReadLast",
+        @"TweakFixBlockGroupUndone": @"TweakFixBlockGroupUndone",
+        @"TweakFixBlockPat": @"TweakFixBlockPat",
+        @"TweakFixBlockServiceArticle": @"TweakFixBlockServiceArticle",
+        @"TweakFixCallKitCustomName": @"TweakFixCallKitCustomName",
+        @"TweakFixCallKitHideIcon": @"TweakFixCallKitHideIcon",
+        @"TweakFixCallKitHideName": @"TweakFixCallKitHideName",
+        @"TweakFixDisabledURLs": @"TweakFixDisabledURLs",
+        @"TweakFixEmptyServiceCell": @"TweakFixEmptyServiceCell",
+        @"TweakFixEnabled": @"TweakFixEnabled",
+        @"TweakFixForceCallKit": @"TweakFixForceCallKit",
+        @"TweakFixForwardEnabled": @"TweakFixForwardEnabled",
+        @"TweakFixForwardGroups": @"TweakFixForwardGroups",
+        @"TweakFixForwardMaxMinutes": @"TweakFixForwardMaxMinutes",
+        @"TweakFixForwardPrivate": @"TweakFixForwardPrivate",
+        @"TweakFixForwardWebhook": @"TweakFixForwardWebhook",
+        @"TweakFixGroupUndoneOverrides": @"TweakFixGroupUndoneOverrides",
+        @"TweakFixHideBrowserURL": @"TweakFixHideBrowserURL",
+        @"TweakFixIgnoreCallKitReconfirm": @"TweakFixIgnoreCallKitReconfirm",
+        @"TweakFixKeepAliveEnabled": @"TweakFixKeepAliveEnabled",
+        @"TweakFixLiquidGlassIntensity": @"TweakFixLiquidGlassIntensity",
+        @"TweakFixLiquidScrollHide": @"TweakFixLiquidScrollHide",
+        @"TweakFixLiquidTabBar": @"TweakFixLiquidTabBar",
+        @"TweakFixLocalAPIEnabled": @"TweakFixLocalAPIEnabled",
+        @"TweakFixLocalAPIIP": @"TweakFixLocalAPIIP",
+        @"TweakFixLocalAPIPort": @"TweakFixLocalAPIPort",
+        @"TweakFixLocalAPIToken": @"TweakFixLocalAPIToken",
+        @"TweakFixLogEnabled": @"TweakFixLogEnabled",
+        @"TweakFixMainRead": @"TweakFixMainRead",
+        @"TweakFixMainReadSpeed": @"TweakFixMainReadSpeed",
+        @"TweakFixMarkBrandRead": @"TweakFixMarkBrandRead",
+        @"TweakFixMarkBrandReadTip": @"TweakFixMarkBrandReadTip",
+        @"TweakFixMarkBrandReadTipText": @"TweakFixMarkBrandReadTipText",
+        @"TweakFixOldCardPage": @"TweakFixOldCardPage",
+        @"TweakFixOldCardPageClass": @"TweakFixOldCardPageClass",
+        @"TweakFixPatOverrides": @"TweakFixPatOverrides",
+        @"TweakFixResponseBody": @"TweakFixResponseBody",
+        @"TweakFixResponseType": @"TweakFixResponseType",
+        @"TweakFixShowPayBalance": @"TweakFixShowPayBalance",
+        @"TweakFixSpotlightContacts": @"TweakFixSpotlightContacts",
+        @"TweakFixTabBarOffset": @"TweakFixTabBarOffset",
+        @"TweakFixTabBarOffsetValue": @"TweakFixTabBarOffsetValue",
+        @"TweakFixTopLiquid": @"TweakFixTopLiquid",
+        @"TweakFixURLs": @"TweakFixURLs",
+        };
+        [keyMap enumerateKeysAndObjectsUsingBlock:^(NSString *newKey, NSString *suffix, BOOL *stop) {
+            if ([defaults objectForKey:newKey] != nil) return;
+            NSString *oldKey = [legacyPrefix stringByAppendingString:suffix];
+            id value = [defaults objectForKey:oldKey];
+            if (value != nil) {
+                [defaults setObject:value forKey:newKey];
+            }
+        }];
+    });
+}
+
 // 插件开关状态：默认开启；用户可在 微信->我->插件 里关闭
-static BOOL APIBlockerEnabled(void) {
+static BOOL TweakFixEnabled(void) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     if ([defaults objectForKey:kSwitchKey] == nil) {
         return YES;
@@ -122,7 +204,7 @@ static BOOL AutoMarkBrandReadEnabled(void) {
 // 一键已读完成震动：固定极轻微短反馈（约 0.1s、力度极轻）。
 // 不使用 AudioServicesPlaySystemSoundWithVibration（私有 API 在部分设备会崩溃），
 // 改用系统公开的 UIImpactFeedbackGenerator light 轻拍，绝对稳定。
-static void ABDoVibrate(void) {
+static void TweakFixDoVibrate(void) {
     @try {
         if (@available(iOS 10.0, *)) {
             UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
@@ -187,6 +269,37 @@ static BOOL ForceCallKitEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:kForceCallKitKey];
 }
 
+// 忽略系统来电回拨微信时的二次确认弹窗：默认关闭
+static BOOL IgnoreCallKitReconfirmEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kIgnoreCallKitReconfirmKey];
+}
+
+// 微信联系人索引到桌面 Spotlight：默认关闭
+static BOOL SpotlightContactsEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kSpotlightContactsKey];
+}
+
+// Spotlight 自动自愈（启动/回前台刷新索引）：默认关闭
+static BOOL SpotlightSelfHealEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kSpotlightSelfHealKey];
+}
+
+// 打开 Url Scheme（weixin://send/...）：默认关闭
+static BOOL OpenUrlSchemeEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kOpenUrlSchemeKey];
+}
+
+// 拦截撤回：默认关闭；自定义提示留空时使用微信默认提示
+static BOOL BlockRevokeEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kBlockRevokeKey];
+}
+
+static NSString *BlockRevokeTipText(void) {
+    NSString *value = [[NSUserDefaults standardUserDefaults] stringForKey:kBlockRevokeTipKey];
+    value = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return value.length > 0 ? value : nil;
+}
+
 // 锁屏来电界面的名称 / 图标处理
 static BOOL CallKitHideNameEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:kCallKitHideNameKey];
@@ -199,6 +312,238 @@ static NSString *CallKitCustomName(void) {
 
 static BOOL CallKitHideIconEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:kCallKitHideIconKey];
+}
+
+// 勿扰模式 helper 前置声明（实现在本文件后段）
+static void TweakFixLog(NSString *format, ...);
+static id TweakFixService(NSString *className);
+static id TweakFixGetObject(id object, NSString *selectorName);
+static NSString *TweakFixDisplayNameForUsr(NSString *usr);
+static BOOL TweakFixSendTextMessage(NSString *toUser, NSString *text);
+
+// 语音来电勿扰模式：默认关闭
+static BOOL CallDNDEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kCallDNDEnabledKey];
+}
+
+// 0=直接拒接 1=用户占线（尽力） 2=用户忙（尽力）
+static NSInteger CallDNDRejectMode(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:kCallDNDRejectModeKey] == nil) return 0;
+    NSInteger mode = [defaults integerForKey:kCallDNDRejectModeKey];
+    return MIN(2, MAX(0, mode));
+}
+
+static NSString *CallDNDAutoReplyText(void) {
+    NSString *value = [[NSUserDefaults standardUserDefaults] stringForKey:kCallDNDAutoReplyKey];
+    value = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return value.length > 0 ? value : @"当前用户忙碌，暂无法接听，请稍后再拨。";
+}
+
+static NSString *CallDNDRejectModeLabel(void) {
+    switch (CallDNDRejectMode()) {
+        case 1: return @"用户占线（尽力，系统拒接兜底）";
+        case 2: return @"用户忙（尽力，系统拒接兜底）";
+        default: return @"直接拒接";
+    }
+}
+
+// 勿扰模式运行时状态：仅记录 CallKit 来电名和已处理过的通话 UUID，避免重复拒接。
+static NSString *gTweakFixDNDIncomingCallerName = nil;
+static NSMutableSet<NSString *> *gTweakFixDNDHandledCallUUIDs = nil;
+static id gTweakFixDNDCallObserver = nil;
+static id gTweakFixDNDCallObserverDelegate = nil;
+
+static NSString *TweakFixDNDCallUUIDKey(id uuid) {
+    if (!uuid) return nil;
+    if ([uuid respondsToSelector:@selector(UUIDString)]) {
+        NSString *value = ((id (*)(id, SEL))objc_msgSend)(uuid, NSSelectorFromString(@"UUIDString"));
+        if ([value isKindOfClass:[NSString class]] && value.length > 0) return value;
+    }
+    NSString *desc = [uuid description];
+    return desc.length > 0 ? desc : nil;
+}
+
+static NSString *TweakFixDNDMatchedWxidForCallerName(NSString *callerName) {
+    if (![callerName isKindOfClass:[NSString class]] || callerName.length == 0) return nil;
+
+    @try {
+        id contactMgr = TweakFixService(@"CContactMgr");
+        if (!contactMgr) return nil;
+        SEL listSel = NSSelectorFromString(@"getContactList:contactType:");
+        if (![contactMgr respondsToSelector:listSel]) return nil;
+        NSArray *rows = ((id (*)(id, SEL, int, int))objc_msgSend)(contactMgr, listSel, 1, 0);
+        if (![rows isKindOfClass:[NSArray class]]) return nil;
+
+        NSString *normalizedCaller = [callerName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        for (id contact in rows) {
+            NSString *wxid = TweakFixGetObject(contact, @"m_nsUsrName");
+            if (![wxid isKindOfClass:[NSString class]] || wxid.length == 0 || [wxid hasSuffix:@"@chatroom"] || [wxid hasPrefix:@"gh_"]) continue;
+
+            NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:wxid];
+            for (NSString *key in @[ @"m_nsRemark", @"m_nsNickName", @"m_nsBrandName" ]) {
+                NSString *value = TweakFixGetObject(contact, key);
+                if ([value isKindOfClass:[NSString class]] && value.length > 0) [candidates addObject:value];
+            }
+            NSString *display = TweakFixDisplayNameForUsr(wxid);
+            if (display.length > 0) [candidates addObject:display];
+
+            for (NSString *candidate in candidates) {
+                NSString *normalized = [candidate stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (normalized.length > 0 && [normalized isEqualToString:normalizedCaller]) {
+                    return wxid;
+                }
+            }
+        }
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[DND] 匹配联系人异常：%@", exception.reason);
+    }
+    return nil;
+}
+
+static void TweakFixDNDSendAutoReplyIfPossible(void) {
+    NSString *caller = gTweakFixDNDIncomingCallerName;
+    NSString *wxid = TweakFixDNDMatchedWxidForCallerName(caller);
+    if (wxid.length == 0) {
+        TweakFixLog(@"[DND] 未匹配到来电联系人，仅执行系统拒接：%@", caller ?: @"（空）");
+        return;
+    }
+    NSString *text = CallDNDAutoReplyText();
+    TweakFixLog(@"[DND] 自动回复 -> %@ : %@", wxid, text);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        TweakFixSendTextMessage(wxid, text);
+    });
+}
+
+static void TweakFixDNDRejectCallWithUUID(id uuid) {
+    if (!uuid) return;
+
+    NSUUID *callUUID = nil;
+    if ([uuid isKindOfClass:[NSUUID class]]) {
+        callUUID = (NSUUID *)uuid;
+    } else if ([uuid respondsToSelector:NSSelectorFromString(@"UUIDString")]) {
+        NSString *value = ((id (*)(id, SEL))objc_msgSend)(uuid, NSSelectorFromString(@"UUIDString"));
+        if ([value isKindOfClass:[NSString class]] && value.length > 0) {
+            callUUID = [[NSUUID alloc] initWithUUIDString:value];
+        }
+    }
+    if (!callUUID) {
+        TweakFixLog(@"[DND] 来电 UUID 无法转换，跳过拒接：%@", NSStringFromClass([uuid class]));
+        return;
+    }
+
+    @try {
+        Class actionClass = NSClassFromString(@"CXEndCallAction");
+        Class transactionClass = NSClassFromString(@"CXTransaction");
+        Class controllerClass = NSClassFromString(@"CXCallController");
+        if (!actionClass || !transactionClass || !controllerClass) {
+            TweakFixLog(@"[DND] CallKit 类缺失，无法自动拒接");
+            return;
+        }
+
+        SEL actionSel = NSSelectorFromString(@"initWithCallUUID:");
+        SEL transactionSel = NSSelectorFromString(@"initWithAction:");
+        SEL requestSel = NSSelectorFromString(@"requestTransaction:completion:");
+        if (![actionClass instancesRespondToSelector:actionSel] ||
+            ![transactionClass instancesRespondToSelector:transactionSel] ||
+            ![controllerClass instancesRespondToSelector:requestSel]) {
+            TweakFixLog(@"[DND] CallKit API 不可用，无法自动拒接");
+            return;
+        }
+
+        id action = ((id (*)(id, SEL, id))objc_msgSend)([[actionClass alloc] init], actionSel, callUUID);
+        id transaction = ((id (*)(id, SEL, id))objc_msgSend)([[transactionClass alloc] init], transactionSel, action);
+        id controller = [[controllerClass alloc] init];
+        if (!action || !transaction || !controller) {
+            TweakFixLog(@"[DND] 构造 CallKit 拒接事务失败");
+            return;
+        }
+
+        TweakFixLog(@"[DND] 提交系统拒接：mode=%ld name=%@", (long)CallDNDRejectMode(), gTweakFixDNDIncomingCallerName ?: @"（空）");
+        void (^completion)(BOOL, NSError *) = ^(BOOL success, NSError *error) {
+            TweakFixLog(@"[DND] 系统拒接结果：%@ error=%@", success ? @"成功" : @"失败", error ? error.localizedDescription : @"无");
+        };
+        ((void (*)(id, SEL, id, id))objc_msgSend)(controller, requestSel, transaction, completion);
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[DND] 自动拒接异常：%@", exception.reason);
+    }
+}
+
+// 统一勿扰处理：避免 CXProvider 与 CXCallObserver 两条路径重复拒接 / 重复回复。
+static void TweakFixDNDHandleIncomingUUID(id uuid, NSString *source) {
+    if (!CallDNDEnabled()) return;
+    NSString *uuidKey = TweakFixDNDCallUUIDKey(uuid);
+    if (uuidKey.length == 0) return;
+
+    @synchronized (gTweakFixDNDHandledCallUUIDs ?: (gTweakFixDNDHandledCallUUIDs = [NSMutableSet set])) {
+        if ([gTweakFixDNDHandledCallUUIDs containsObject:uuidKey]) return;
+        [gTweakFixDNDHandledCallUUIDs addObject:uuidKey];
+    }
+
+    id capturedUUID = uuid;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!CallDNDEnabled()) return;
+        TweakFixLog(@"[DND] 命中来电（%@），准备自动拒接：%@", source ?: @"未知来源", gTweakFixDNDIncomingCallerName ?: @"（空）");
+        TweakFixDNDRejectCallWithUUID(capturedUUID);
+
+        // 自动回复不依赖 CallKit 拒接 completion，避免 completion 不触发时漏发。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (CallDNDEnabled()) TweakFixDNDSendAutoReplyIfPossible();
+        });
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            @synchronized (gTweakFixDNDHandledCallUUIDs) {
+                [gTweakFixDNDHandledCallUUIDs removeObject:uuidKey];
+            }
+        });
+    });
+}
+
+// 系统级兜底：不依赖微信是否调用 CXProvider 的 reportNewIncomingCall。
+@interface TweakFixDNDCallObserverDelegate : NSObject
+@end
+
+@implementation TweakFixDNDCallObserverDelegate
+
+- (void)callObserver:(id)observer callChanged:(id)call {
+    if (!CallDNDEnabled()) return;
+
+    SEL outgoingSel = NSSelectorFromString(@"isOutgoing");
+    SEL endedSel = NSSelectorFromString(@"hasEnded");
+    SEL uuidSel = NSSelectorFromString(@"UUID");
+    BOOL outgoing = [call respondsToSelector:outgoingSel] ? ((BOOL (*)(id, SEL))objc_msgSend)(call, outgoingSel) : NO;
+    BOOL ended = [call respondsToSelector:endedSel] ? ((BOOL (*)(id, SEL))objc_msgSend)(call, endedSel) : NO;
+    id uuid = [call respondsToSelector:uuidSel] ? ((id (*)(id, SEL))objc_msgSend)(call, uuidSel) : nil;
+
+    TweakFixLog(@"[DND] 通话变化：outgoing=%@ ended=%@ uuid=%@", outgoing ? @"YES" : @"NO", ended ? @"YES" : @"NO", uuid ?: @"nil");
+    if (outgoing || ended || !uuid) return;
+    TweakFixDNDHandleIncomingUUID(uuid, @"CXCallObserver");
+}
+
+@end
+
+static void TweakFixInstallDNDCallObserver(void) {
+    Class observerClass = NSClassFromString(@"CXCallObserver");
+    if (!observerClass) {
+        dlopen("/System/Library/Frameworks/CallKit.framework/CallKit", RTLD_LAZY);
+        observerClass = NSClassFromString(@"CXCallObserver");
+    }
+    if (!observerClass) {
+        TweakFixLog(@"[DND] CXCallObserver 类不存在，系统级兜底不可用");
+        return;
+    }
+    if (gTweakFixDNDCallObserver) return;
+
+    SEL setDelegateSel = NSSelectorFromString(@"setDelegate:");
+    id observer = [[observerClass alloc] init];
+    if (![observer respondsToSelector:setDelegateSel]) {
+        TweakFixLog(@"[DND] CXCallObserver 不支持 setDelegate:");
+        return;
+    }
+    gTweakFixDNDCallObserverDelegate = [[TweakFixDNDCallObserverDelegate alloc] init];
+    ((void (*)(id, SEL, id))objc_msgSend)(observer, setDelegateSel, gTweakFixDNDCallObserverDelegate);
+    gTweakFixDNDCallObserver = observer;
+    TweakFixLog(@"[DND] CXCallObserver 已安装");
 }
 
 // ============ 拍一拍 / 群待办 显示控制 ============
@@ -267,15 +612,15 @@ static void SetGroupUndoneShownInChat(NSString *chat, BOOL show) {
 // ============ 日志文件 ============
 //
 // 之前只能靠 syslog 看日志，比较麻烦，现在同时写一份到微信容器里：
-//   <微信容器>/Documents/Tweakfix.log
-// 用插件里的「文件管理 → Documents → Tweakfix.log」或设置页的「查看日志」就能直接看。
+//   <微信容器>/Documents/TweakFix.log
+// 用插件里的「文件管理 → Documents → TweakFix.log」或设置页的「查看日志」就能直接看。
 
-static NSString *TFLogFilePath(void) {
+static NSString *TweakFixLogFilePath(void) {
     static NSString *path;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         NSString *documents = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
-        path = [documents stringByAppendingPathComponent:@"Tweakfix.log"];
+        path = [documents stringByAppendingPathComponent:@"TweakFix.log"];
     });
     return path;
 }
@@ -285,7 +630,7 @@ static BOOL LogEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:kLogEnabledKey];
 }
 
-static void TFLog(NSString *format, ...) {
+static void TweakFixLog(NSString *format, ...) {
     if (!LogEnabled()) {
         return;
     }
@@ -296,7 +641,7 @@ static void TFLog(NSString *format, ...) {
     if (message == nil) {
         return;
     }
-    NSLog(@"[Tweakfix] %@", message);
+    NSLog(@"[TweakFix] %@", message);
 
     static NSLock *logLock;
     static dispatch_once_t onceToken;
@@ -306,7 +651,7 @@ static void TFLog(NSString *format, ...) {
     [logLock lock];
     @try {
         NSFileManager *manager = [NSFileManager defaultManager];
-        NSString *path = TFLogFilePath();
+        NSString *path = TweakFixLogFilePath();
         NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
         formatter.dateFormat = @"MM-dd HH:mm:ss.SSS";
         NSString *line = [NSString stringWithFormat:@"[%@] %@\n",
@@ -340,18 +685,18 @@ static void TFLog(NSString *format, ...) {
 //    让当前微信号把文字/图片/视频发给指定联系人或群
 // =====================================================================
 
-static void ABShowToast(NSString *text); // 实现在文件后部
+static void TweakFixShowToast(NSString *text); // 实现在文件后部
 
-static NSString *const kForwardEnabledKey   = @"APIBlockerForwardEnabled";
-static NSString *const kForwardWebhookKey   = @"APIBlockerForwardWebhook";
-static NSString *const kForwardPrivateKey   = @"APIBlockerForwardPrivate";
-static NSString *const kForwardGroupsKey    = @"APIBlockerForwardGroups";
-static NSString *const kLocalAPIEnabledKey  = @"APIBlockerLocalAPIEnabled";
-static NSString *const kLocalAPIPortKey     = @"APIBlockerLocalAPIPort";
-static NSString *const kLocalAPITokenKey    = @"APIBlockerLocalAPIToken";
-static NSString *const kLocalAPIIPKey       = @"APIBlockerLocalAPIIP";
-static NSString *const kForwardMaxMinutesKey = @"APIBlockerForwardMaxMinutes";
-static NSString *const kKeepAliveKey         = @"APIBlockerKeepAliveEnabled";
+static NSString *const kForwardEnabledKey   = @"TweakFixForwardEnabled";
+static NSString *const kForwardWebhookKey   = @"TweakFixForwardWebhook";
+static NSString *const kForwardPrivateKey   = @"TweakFixForwardPrivate";
+static NSString *const kForwardGroupsKey    = @"TweakFixForwardGroups";
+static NSString *const kLocalAPIEnabledKey  = @"TweakFixLocalAPIEnabled";
+static NSString *const kLocalAPIPortKey     = @"TweakFixLocalAPIPort";
+static NSString *const kLocalAPITokenKey    = @"TweakFixLocalAPIToken";
+static NSString *const kLocalAPIIPKey       = @"TweakFixLocalAPIIP";
+static NSString *const kForwardMaxMinutesKey = @"TweakFixForwardMaxMinutes";
+static NSString *const kKeepAliveKey         = @"TweakFixKeepAliveEnabled";
 static const NSInteger kDefaultLocalAPIPort = 8787;
 
 #pragma mark - 配置读取
@@ -431,15 +776,7 @@ static NSString *LocalAPIToken(void) {
     return [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
 }
 
-// 手动指定的对外 IP（留空=自动探测 Wi-Fi 地址）
-static NSString *LocalAPIIPManual(void) {
-    NSString *value = [[NSUserDefaults standardUserDefaults] stringForKey:kLocalAPIIPKey];
-    return [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
-}
-
-#pragma mark - 运行时工具
-
-static id ABGetObject(id object, NSString *selectorName) {
+static id TweakFixGetObject(id object, NSString *selectorName) {
     if (!object) {
         return nil;
     }
@@ -450,7 +787,100 @@ static id ABGetObject(id object, NSString *selectorName) {
     return ((id (*)(id, SEL))objc_msgSend)(object, sel);
 }
 
-static void ABSetObject(id object, NSString *selectorName, id value) {
+// 手动指定的对外 IP（留空=自动探测 Wi-Fi 地址）
+static BOOL TweakFixBoolFromObject(id object, NSString *selectorName) {
+    if (!object) return NO;
+    SEL sel = NSSelectorFromString(selectorName);
+    if (![object respondsToSelector:sel]) return NO;
+    Method method = class_getInstanceMethod([object class], sel);
+    if (!method) return NO;
+    const char *type = method_getTypeEncoding(method);
+    if (!type) return NO;
+    char rt = type[0];
+    while (rt == 'r' || rt == 'n' || rt == 'N' || rt == 'o' || rt == 'O' || rt == 'R' || rt == 'V') {
+        type++;
+        rt = type[0];
+    }
+    if (rt == 'c' || rt == 'C' || rt == 'B') {
+        return ((BOOL (*)(id, SEL))objc_msgSend)(object, sel) ? YES : NO;
+    }
+    id value = ((id (*)(id, SEL))objc_msgSend)(object, sel);
+    if ([value isKindOfClass:[NSNumber class]]) return [(NSNumber *)value boolValue];
+    if ([value isKindOfClass:[NSString class]]) return [(NSString *)value boolValue];
+    return NO;
+}
+
+static NSInteger TweakFixIntegerFromObject(id object, NSString *selectorName) {
+    if (!object) return 0;
+    SEL sel = NSSelectorFromString(selectorName);
+    if (![object respondsToSelector:sel]) return 0;
+    Method method = class_getInstanceMethod([object class], sel);
+    if (!method) return 0;
+    const char *type = method_getTypeEncoding(method);
+    if (!type) return 0;
+    char rt = type[0];
+    while (rt == 'r' || rt == 'n' || rt == 'N' || rt == 'o' || rt == 'O' || rt == 'R' || rt == 'V') {
+        type++;
+        rt = type[0];
+    }
+    switch (rt) {
+        case 'c': return ((char (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'C': return ((unsigned char (*)(id, SEL))objc_msgSend)(object, sel);
+        case 's': return ((short (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'S': return ((unsigned short (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'i': return ((int (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'I': return ((unsigned int (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'l': return ((long (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'L': return ((unsigned long (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'q': return ((long long (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'Q': return ((unsigned long long (*)(id, SEL))objc_msgSend)(object, sel);
+        case 'B': return ((bool (*)(id, SEL))objc_msgSend)(object, sel) ? 1 : 0;
+        default: break;
+    }
+    id value = ((id (*)(id, SEL))objc_msgSend)(object, sel);
+    if ([value isKindOfClass:[NSNumber class]]) return [(NSNumber *)value integerValue];
+    if ([value isKindOfClass:[NSString class]]) return [(NSString *)value integerValue];
+    return 0;
+}
+
+static NSString *TweakFixStringFromObject(id object, NSString *selectorName) {
+    id value = TweakFixGetObject(object, selectorName);
+    return [value isKindOfClass:[NSString class]] ? (NSString *)value : nil;
+}
+
+static NSString *TweakFixIdStringFromObject(id object, NSString *selectorName) {
+    id value = TweakFixGetObject(object, selectorName);
+    if ([value isKindOfClass:[NSString class]]) return (NSString *)value;
+    if ([value isKindOfClass:[NSNumber class]]) return [(NSNumber *)value stringValue];
+    return nil;
+}
+
+static NSString *TweakFixSafeDescription(id object) {
+    if (!object) return nil;
+    @try {
+        NSString *description = [object description];
+        if (![description isKindOfClass:[NSString class]]) return nil;
+        // 删除回调的 usr 可能是自定义会话对象，description 正是 wxid/会话名；
+        // 过长或带换行/空格的 description 多半是调试输出，不拿来做保护 key。
+        if (description.length == 0 || description.length > 128) return nil;
+        NSCharacterSet *invalid = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        if ([description rangeOfCharacterFromSet:invalid].location != NSNotFound) return nil;
+        if ([description containsString:@"<"] || [description containsString:@":"]) return nil;
+        if ([description isEqualToString:@"(null)"]) return nil;
+        return description;
+    } @catch (NSException *exception) {
+        return nil;
+    }
+}
+
+static NSString *LocalAPIIPManual(void) {
+    NSString *value = [[NSUserDefaults standardUserDefaults] stringForKey:kLocalAPIIPKey];
+    return [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+}
+
+#pragma mark - 运行时工具
+
+static void TweakFixSetObject(id object, NSString *selectorName, id value) {
     if (!object) {
         return;
     }
@@ -461,7 +891,263 @@ static void ABSetObject(id object, NSString *selectorName, id value) {
     ((void (*)(id, SEL, id))objc_msgSend)(object, sel, value);
 }
 
-static void ABSetUInt(id object, NSString *selectorName, unsigned int value) {
+#pragma mark - 拦截撤回
+
+static NSString *TweakFixRevokeSafeCDATA(NSString *text) {
+    if (text.length == 0) return text;
+    // 内容写在 CDATA 里，普通 & < > 不需要转义；只需要拆开 CDATA 结束标记。
+    return [text stringByReplacingOccurrencesOfString:@"]]>"
+                                           withString:@"]]]]><![CDATA[>"];
+}
+
+// 撤回恢复逻辑需要提前拿到服务单例；实现在本文件后段。
+static id TweakFixSchemeService(NSString *className);
+
+static NSString *TweakFixRevokeTagValue(NSString *content, NSString *tag) {
+    if (content.length == 0 || tag.length == 0) return nil;
+    NSString *openTag = [NSString stringWithFormat:@"<%@>", tag];
+    NSRange openRange = [content rangeOfString:openTag options:NSLiteralSearch];
+    if (openRange.location == NSNotFound) return nil;
+    NSUInteger bodyStart = NSMaxRange(openRange);
+    if (bodyStart >= content.length) return nil;
+    NSString *closeTag = [NSString stringWithFormat:@"</%@>", tag];
+    NSRange closeRange = [content rangeOfString:closeTag
+                                        options:NSLiteralSearch
+                                          range:NSMakeRange(bodyStart, content.length - bodyStart)];
+    if (closeRange.location == NSNotFound) return nil;
+    NSString *value = [content substringWithRange:NSMakeRange(bodyStart, closeRange.location - bodyStart)];
+    return value.length > 0 ? value : nil;
+}
+
+// 参考微信小布丁：撤回原始流程会从本地删除原消息。原始流程前先用 XML 里的 session/msgid
+// 把原消息对象取出来，原始流程后再 AddLocalMsg 写回；不伪造、不改动任何消息 ID。
+// 新版本微信里 CMessageMgr 可能已弃用/改名，这里按 selector 能力动态定位消息管理器。
+// 新版实现不再写回/伪造消息，只在收到撤回系统消息后的短时间内保护对应原消息，
+// 让 MessageRevokeMgr 自己插入提示，但拦截 CMessageMgr 的本地删除动作。
+static NSLock *gTweakFixRevokeDeleteLock = nil;
+static NSMutableDictionary<NSString *, NSDate *> *gTweakFixRevokeProtectedKeys = nil;
+static NSMutableSet<NSValue *> *gTweakFixRevokeProtectedPointers = nil;
+
+// 点击撤回提示时用于定位原消息：记录 XML 里的 session/msgid/newmsgid。
+static NSLock *gTweakFixRevokeJumpLock = nil;
+static NSMutableArray<NSDictionary *> *gTweakFixRevokeJumpEntries = nil;
+
+static void TweakFixRegisterRevokeDeleteProtection(id msgWrap) {
+    if (!BlockRevokeEnabled() || !msgWrap) return;
+
+    NSString *content = TweakFixStringFromObject(msgWrap, @"m_nsContent");
+    NSString *session = TweakFixRevokeTagValue(content, @"session");
+    NSString *msgid = TweakFixRevokeTagValue(content, @"msgid");
+    NSString *newmsgid = TweakFixRevokeTagValue(content, @"newmsgid");
+
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    if (session.length > 0 && msgid.length > 0) {
+        [keys addObject:[NSString stringWithFormat:@"msg:%@:%@", session, msgid]];
+    }
+    if (newmsgid.length > 0) [keys addObject:[@"new:" stringByAppendingString:newmsgid]];
+
+    // 删除 hook 实际从 wrap 上读到的是 svr:<server id> / session:<usr>。
+    // XML 里的 msgid/newmsgid 就是撤回目标消息的 server id，必须同时注册成这两种 key。
+    if (msgid.length > 0) [keys addObject:[NSString stringWithFormat:@"svr:%@", msgid]];
+    if (newmsgid.length > 0) [keys addObject:[NSString stringWithFormat:@"svr:%@", newmsgid]];
+    if (session.length > 0) [keys addObject:[NSString stringWithFormat:@"session:%@", session]];
+
+    NSArray<NSString *> *idFields = @[@"m_nsMsgSvrId", @"m_nsMsgSvrID"];
+    for (NSString *field in idFields) {
+        NSString *value = TweakFixStringFromObject(msgWrap, field);
+        if (value.length > 0) [keys addObject:[NSString stringWithFormat:@"svr:%@", value]];
+    }
+    NSArray<NSString *> *uintFields = @[@"m_ui64MesSvrID", @"m_ui64MesSvrId"];
+    for (NSString *field in uintFields) {
+        NSInteger value = TweakFixIntegerFromObject(msgWrap, field);
+        if (value > 0) [keys addObject:[NSString stringWithFormat:@"svr:%ld", (long)value]];
+    }
+
+    if (!gTweakFixRevokeDeleteLock) gTweakFixRevokeDeleteLock = [NSLock new];
+    if (!gTweakFixRevokeProtectedKeys) gTweakFixRevokeProtectedKeys = [NSMutableDictionary dictionary];
+    if (!gTweakFixRevokeProtectedPointers) gTweakFixRevokeProtectedPointers = [NSMutableSet set];
+
+    NSDate *now = [NSDate date];
+    [gTweakFixRevokeDeleteLock lock];
+    for (NSString *key in keys) {
+        gTweakFixRevokeProtectedKeys[key] = now;
+    }
+    [gTweakFixRevokeProtectedPointers addObject:[NSValue valueWithPointer:(__bridge const void *)msgWrap]];
+    [gTweakFixRevokeDeleteLock unlock];
+
+    TweakFixLog(@"[Revoke] 已注册删除保护：keys=%@ session=%@ msgid=%@ newmsgid=%@",
+                keys, session ?: @"(empty)", msgid ?: @"(empty)", newmsgid ?: @"(empty)");
+}
+
+static void TweakFixRegisterRevokeJumpEntry(id msgWrap) {
+    if (!BlockRevokeEnabled() || !msgWrap) return;
+
+    NSString *content = TweakFixStringFromObject(msgWrap, @"m_nsContent");
+    NSString *session = TweakFixRevokeTagValue(content, @"session");
+    NSString *msgid = TweakFixRevokeTagValue(content, @"msgid");
+    NSString *newmsgid = TweakFixRevokeTagValue(content, @"newmsgid");
+    if (msgid.length == 0 && newmsgid.length == 0) {
+        TweakFixLog(@"[Revoke][Jump] 跳过记录：msgid/newmsgid 都为空");
+        return;
+    }
+
+    if (!gTweakFixRevokeJumpLock) gTweakFixRevokeJumpLock = [NSLock new];
+    if (!gTweakFixRevokeJumpEntries) gTweakFixRevokeJumpEntries = [NSMutableArray array];
+
+    NSDictionary *entry = @{
+        @"session": session ?: @"",
+        @"msgid": msgid ?: @"",
+        @"newmsgid": newmsgid ?: @"",
+        @"tip": BlockRevokeTipText() ?: @"",
+        @"time": [NSDate date],
+    };
+    [gTweakFixRevokeJumpLock lock];
+    [gTweakFixRevokeJumpEntries insertObject:entry atIndex:0];
+    while (gTweakFixRevokeJumpEntries.count > 200) {
+        [gTweakFixRevokeJumpEntries removeLastObject];
+    }
+    [gTweakFixRevokeJumpLock unlock];
+
+    TweakFixLog(@"[Revoke][Jump] 已记录跳转信息 session=%@ msgid=%@ newmsgid=%@ tip=%@",
+                session ?: @"(empty)", msgid ?: @"(empty)", newmsgid ?: @"(empty)", BlockRevokeTipText() ?: @"(default)");
+}
+
+static BOOL TweakFixRevokeShouldProtectDelete(id wrap, id usr, NSString *selector) {
+    if (!BlockRevokeEnabled() || !wrap) return NO;
+    if (!gTweakFixRevokeDeleteLock || !gTweakFixRevokeProtectedKeys) return NO;
+
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    NSString *session = TweakFixStringFromObject(usr, @"m_nsUsrName");
+    if (session.length == 0) session = TweakFixStringFromObject(usr, @"userName");
+    NSString *usrDirect = nil;
+    if ([usr isKindOfClass:[NSString class]]) {
+        usrDirect = (NSString *)usr;
+    }
+    if (session.length == 0 && [usr isKindOfClass:[NSString class]]) session = (NSString *)usr;
+    if (session.length == 0) session = TweakFixSafeDescription(usr);
+    if (session.length == 0) session = usrDirect;
+
+    NSString *target = TweakFixStringFromObject(wrap, @"m_nsToUsr");
+    NSString *from = TweakFixStringFromObject(wrap, @"m_nsFromUsr");
+    NSString *room = TweakFixStringFromObject(wrap, @"m_nsChatRoomUserName");
+    NSString *real = TweakFixStringFromObject(wrap, @"m_nsRealChatUsr");
+    for (NSString *value in @[session, target, from, room, real]) {
+        if (value.length > 0) [keys addObject:[NSString stringWithFormat:@"session:%@", value]];
+    }
+    // usr 本身是 NSString 时直接按会话名生成保护 key；上一次真机日志出现
+    // usr=cuiyanchao18/__NSCFString 但 keys=()，这里显式兜底并打印来源。
+    if (usrDirect.length > 0) {
+        NSString *directKey = [NSString stringWithFormat:@"session:%@", usrDirect];
+        if (![keys containsObject:directKey]) [keys addObject:directKey];
+    }
+
+    NSArray<NSString *> *idFields = @[@"m_nsMsgSvrId", @"m_nsMsgSvrID"];
+    for (NSString *field in idFields) {
+        NSString *value = TweakFixStringFromObject(wrap, field);
+        if (value.length > 0) [keys addObject:[NSString stringWithFormat:@"svr:%@", value]];
+    }
+    NSArray<NSString *> *uintFields = @[@"m_ui64MesSvrID", @"m_ui64MesSvrId"];
+    for (NSString *field in uintFields) {
+        NSInteger value = TweakFixIntegerFromObject(wrap, field);
+        if (value > 0) [keys addObject:[NSString stringWithFormat:@"svr:%ld", (long)value]];
+    }
+
+    BOOL matched = NO;
+    NSDate *now = [NSDate date];
+    NSValue *pointer = [NSValue valueWithPointer:(__bridge const void *)wrap];
+    [gTweakFixRevokeDeleteLock lock];
+    for (NSString *key in [gTweakFixRevokeProtectedKeys copy]) {
+        NSDate *created = gTweakFixRevokeProtectedKeys[key];
+        if (!created || [now timeIntervalSinceDate:created] > 10.0) {
+            [gTweakFixRevokeProtectedKeys removeObjectForKey:key];
+        }
+    }
+    if ([gTweakFixRevokeProtectedPointers containsObject:pointer]) matched = YES;
+    if (!matched) {
+        for (NSString *key in keys) {
+            if (gTweakFixRevokeProtectedKeys[key]) {
+                matched = YES;
+                break;
+            }
+        }
+    }
+    [gTweakFixRevokeDeleteLock unlock];
+
+    TweakFixLog(@"[Revoke][Del] build=97 selector=%@ usr=%@ usrClass=%@ usrDirect=%@ wrap=%@ keys=%@ protectedCount=%lu matched=%@",
+                selector ?: @"(unknown)",
+                usr ?: @"(nil)",
+                usr ? NSStringFromClass([usr class]) ?: @"?" : @"(nil)",
+                usrDirect ?: @"(nil)",
+                NSStringFromClass([wrap class]) ?: @"?",
+                keys,
+                (unsigned long)gTweakFixRevokeProtectedKeys.count,
+                matched ? @"YES" : @"NO");
+
+    if (matched) {
+        TweakFixLog(@"[Revoke] 已阻止本地删除：%@ wrap=%@ selector=%@", usr ?: @"(nil)", NSStringFromClass([wrap class]) ?: @"?", selector ?: @"(unknown)");
+    }
+    return matched;
+}
+
+// 拦截撤回只改写系统提示内容，不修改消息 ID、不干预微信的消息删除/替换流程。
+// 修改 msgWrap 的身份字段会让微信后续按错误 ID 查库，是上一版闪退的直接原因。
+static void TweakFixHandleRevokeMessage(id msgWrap) {
+    if (!BlockRevokeEnabled()) return;
+
+    NSString *content = TweakFixStringFromObject(msgWrap, @"m_nsContent");
+    if (content.length == 0) {
+        TweakFixLog(@"[Revoke] m_nsContent 为空，跳过");
+        return;
+    }
+
+    NSString *newContent = content;
+
+    NSString *customTip = BlockRevokeTipText();
+    if (customTip.length > 0) {
+        NSString *safeTip = TweakFixRevokeSafeCDATA(customTip);
+        NSString *replacement = [NSString stringWithFormat:@"<![CDATA[%@]]>", safeTip];
+        NSString *openTag = @"<replacemsg>";
+        NSString *closeTag = @"</replacemsg>";
+        NSRange openRange = [newContent rangeOfString:openTag];
+        if (openRange.location != NSNotFound) {
+            NSUInteger bodyStart = NSMaxRange(openRange);
+            NSRange closeRange = [newContent rangeOfString:closeTag options:0 range:NSMakeRange(bodyStart, newContent.length - bodyStart)];
+            if (closeRange.location != NSNotFound) {
+                NSMutableString *mutableContent = [newContent mutableCopy];
+                [mutableContent replaceCharactersInRange:NSMakeRange(bodyStart, closeRange.location - bodyStart) withString:replacement];
+                newContent = mutableContent;
+                TweakFixLog(@"[Revoke] 自定义提示已写入：%@", customTip);
+            } else {
+                TweakFixLog(@"[Revoke] 未找到 replacemsg 结束标签，保留默认提示");
+            }
+        } else {
+            // 某些版本把提示放在 sysmsg 的属性里，兜底直接整体替换提示节点。
+            NSString *withTag = [NSString stringWithFormat:@"<replacemsg><![CDATA[%@]]></replacemsg>", safeTip];
+            newContent = [newContent stringByAppendingString:withTag];
+            TweakFixLog(@"[Revoke] 未找到 replacemsg，已追加自定义提示节点");
+        }
+    } else {
+        TweakFixLog(@"[Revoke] 自定义提示为空，保留微信默认提示");
+    }
+
+    if (![newContent isEqualToString:content]) {
+        if ([msgWrap respondsToSelector:NSSelectorFromString(@"setM_nsContent:")]) {
+            TweakFixSetObject(msgWrap, @"setM_nsContent:", newContent);
+        } else {
+            @try {
+                [msgWrap setValue:newContent forKey:@"m_nsContent"];
+            } @catch (NSException *exception) {
+                TweakFixLog(@"[Revoke] 写入内容失败：%@", exception.reason);
+                return;
+            }
+        }
+        TweakFixLog(@"[Revoke] 改写后内容=%.240@", newContent);
+    } else {
+        TweakFixLog(@"[Revoke] 内容未发生变化：%.240@", content);
+    }
+}
+
+static void TweakFixSetUInt(id object, NSString *selectorName, unsigned int value) {
     if (!object) {
         return;
     }
@@ -472,7 +1158,7 @@ static void ABSetUInt(id object, NSString *selectorName, unsigned int value) {
     ((void (*)(id, SEL, unsigned int))objc_msgSend)(object, sel, value);
 }
 
-static unsigned int ABGetUInt(id object, NSString *selectorName) {
+static unsigned int TweakFixGetUInt(id object, NSString *selectorName) {
     if (!object) {
         return 0;
     }
@@ -483,7 +1169,7 @@ static unsigned int ABGetUInt(id object, NSString *selectorName) {
     return ((unsigned int (*)(id, SEL))objc_msgSend)(object, sel);
 }
 
-static id ABService(NSString *className) {
+static id TweakFixService(NSString *className) {
     Class cls = NSClassFromString(className);
     if (!cls) {
         return nil;
@@ -507,7 +1193,7 @@ static id ABService(NSString *className) {
 }
 
 // 当前登录账号 wxid
-static NSString *ABCurrentWxid(void) {
+static NSString *TweakFixCurrentWxid(void) {
     Class settingCls = NSClassFromString(@"SettingUtil");
     if (settingCls) {
         SEL curSel = NSSelectorFromString(@"getCurUsrName");
@@ -528,7 +1214,7 @@ static NSString *ABCurrentWxid(void) {
     return @"";
 }
 
-static NSString *ABMsgTypeName(NSInteger code) {
+static NSString *TweakFixMsgTypeName(NSInteger code) {
     switch (code) {
         case 1: return @"text";
         case 3: return @"image";
@@ -549,7 +1235,7 @@ static NSString *ABMsgTypeName(NSInteger code) {
 #pragma mark - 主动发送消息
 
 // 统一的 CMessageWrap 构造（文字/图片等基础字段）
-static id ABMakeMessageWrap(NSInteger msgType, NSString *toUser, NSString *content) {
+static id TweakFixMakeMessageWrap(NSInteger msgType, NSString *toUser, NSString *content) {
     Class wrapCls = NSClassFromString(@"CMessageWrap");
     if (!wrapCls) {
         return nil;
@@ -560,31 +1246,31 @@ static id ABMakeMessageWrap(NSInteger msgType, NSString *toUser, NSString *conte
         wrap = ((id (*)(id, SEL, long long))objc_msgSend)([wrapCls alloc], initSel, (long long)msgType);
     } else {
         wrap = [[wrapCls alloc] init];
-        ABSetUInt(wrap, @"setM_uiMessageType:", (unsigned int)msgType);
+        TweakFixSetUInt(wrap, @"setM_uiMessageType:", (unsigned int)msgType);
     }
     if (!wrap) {
         return nil;
     }
-    NSString *selfId = ABCurrentWxid();
+    NSString *selfId = TweakFixCurrentWxid();
     if (selfId.length > 0) {
-        ABSetObject(wrap, @"setM_nsFromUsr:", selfId);
+        TweakFixSetObject(wrap, @"setM_nsFromUsr:", selfId);
     }
-    ABSetObject(wrap, @"setM_nsToUsr:", toUser ?: @"");
-    ABSetObject(wrap, @"setM_nsContent:", content ?: @"");
-    ABSetUInt(wrap, @"setM_uiCreateTime:", (unsigned int)[[NSDate date] timeIntervalSince1970]);
+    TweakFixSetObject(wrap, @"setM_nsToUsr:", toUser ?: @"");
+    TweakFixSetObject(wrap, @"setM_nsContent:", content ?: @"");
+    TweakFixSetUInt(wrap, @"setM_uiCreateTime:", (unsigned int)[[NSDate date] timeIntervalSince1970]);
     // 1 = 发送中/本地已创建，微信会走正常发送队列
-    ABSetUInt(wrap, @"setM_uiStatus:", 1);
+    TweakFixSetUInt(wrap, @"setM_uiStatus:", 1);
     return wrap;
 }
 
-static BOOL ABAddMessageWrapToSend(id wrap, NSString *toUser) {
+static BOOL TweakFixAddMessageWrapToSend(id wrap, NSString *toUser) {
     if (!wrap || toUser.length == 0) {
         return NO;
     }
-    id mgr = ABService(@"CMessageMgr");
+    id mgr = TweakFixService(@"CMessageMgr");
     SEL sel = NSSelectorFromString(@"AddMsg:MsgWrap:");
     if (!mgr || ![mgr respondsToSelector:sel]) {
-        TFLog(@"[Forward] CMessageMgr AddMsg:MsgWrap: 不可用");
+        TweakFixLog(@"[Forward] CMessageMgr AddMsg:MsgWrap: 不可用");
         return NO;
     }
     ((void (*)(id, SEL, id, id))objc_msgSend)(mgr, sel, toUser, wrap);
@@ -592,31 +1278,31 @@ static BOOL ABAddMessageWrapToSend(id wrap, NSString *toUser) {
 }
 
 // 记录最近一次发送过程，供 /status 远程排查
-static NSString *gABLastSendDetail = @"(none)";
-static NSMutableArray<NSString *> *gABSendTrace = nil;
+static NSString *gTweakFixLastSendDetail = @"(none)";
+static NSMutableArray<NSString *> *gTweakFixSendTrace = nil;
 // 最近一次出现在聊天界面的逻辑控制器（自带会话上下文），用于发送图片时复用
-static __weak id gABLastLogicController = nil;
-static void ABNoteSend(NSString *fmt, ...) {
+static __weak id gTweakFixLastLogicController = nil;
+static void TweakFixNoteSend(NSString *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     NSString *message = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
-    gABLastSendDetail = message ?: @"";
-    TFLog(@"[Forward] %@", gABLastSendDetail);
-    if (!gABSendTrace) {
-        gABSendTrace = [NSMutableArray array];
+    gTweakFixLastSendDetail = message ?: @"";
+    TweakFixLog(@"[Forward] %@", gTweakFixLastSendDetail);
+    if (!gTweakFixSendTrace) {
+        gTweakFixSendTrace = [NSMutableArray array];
     }
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     formatter.dateFormat = @"HH:mm:ss";
-    NSString *line = [NSString stringWithFormat:@"%@ %@", [formatter stringFromDate:[NSDate date]], gABLastSendDetail];
-    [gABSendTrace addObject:line];
-    while (gABSendTrace.count > 8) {
-        [gABSendTrace removeObjectAtIndex:0];
+    NSString *line = [NSString stringWithFormat:@"%@ %@", [formatter stringFromDate:[NSDate date]], gTweakFixLastSendDetail];
+    [gTweakFixSendTrace addObject:line];
+    while (gTweakFixSendTrace.count > 8) {
+        [gTweakFixSendTrace removeObjectAtIndex:0];
     }
 }
 
 // 语音诊断：落盘保存，微信重启/崩溃也不会丢
-static void ABVoiceDiag(NSString *fmt, ...) {
+static void TweakFixVoiceDiag(NSString *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     NSString *message = [[NSString alloc] initWithFormat:fmt arguments:args];
@@ -625,7 +1311,7 @@ static void ABVoiceDiag(NSString *fmt, ...) {
     formatter.dateFormat = @"HH:mm:ss";
     NSString *line = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], message];
     NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *file = [dir stringByAppendingPathComponent:@"Tweakfix_voice.log"];
+    NSString *file = [dir stringByAppendingPathComponent:@"TweakFix_voice.log"];
     NSData *existing = [NSData dataWithContentsOfFile:file] ?: [NSData data];
     NSMutableData *buf = [existing mutableCopy];
     if (buf.length > 16 * 1024) {
@@ -633,26 +1319,26 @@ static void ABVoiceDiag(NSString *fmt, ...) {
     }
     [buf appendData:[line dataUsingEncoding:NSUTF8StringEncoding]];
     [buf writeToFile:file atomically:YES];
-    ABNoteSend(@"%@", message);
+    TweakFixNoteSend(@"%@", message);
 }
 
 // 图片：FormImageMsg 生成消息 → AddMsg + StartUploadImageMsg 走微信上传
 // 文字消息：CMessageWrap + AddMsg（微信自身发送队列）
-static BOOL ABSendTextMessage(NSString *toUser, NSString *text) {
+static BOOL TweakFixSendTextMessage(NSString *toUser, NSString *text) {
     if (toUser.length == 0 || text.length == 0) {
         return NO;
     }
-    id wrap = ABMakeMessageWrap(1, toUser, text);
-    BOOL ok = ABAddMessageWrapToSend(wrap, toUser);
-    TFLog(@"[Forward] 发送文字 -> %@ : %@ (%@)", toUser, text, ok ? @"已提交" : @"失败");
-    ABNoteSend(@"文字消息%@：%@", ok ? @"已提交" : @"提交失败", text);
+    id wrap = TweakFixMakeMessageWrap(1, toUser, text);
+    BOOL ok = TweakFixAddMessageWrapToSend(wrap, toUser);
+    TweakFixLog(@"[Forward] 发送文字 -> %@ : %@ (%@)", toUser, text, ok ? @"已提交" : @"失败");
+    TweakFixNoteSend(@"文字消息%@：%@", ok ? @"已提交" : @"提交失败", text);
     return ok;
 }
 
-static BOOL ABSendFileAtPath(NSString *toUser, NSString *path);
+static BOOL TweakFixSendFileAtPath(NSString *toUser, NSString *path);
 
-static id ABFetchLastImageMsg(NSString *toUser) {
-    id m = ABService(@"CMessageMgr");
+static id TweakFixFetchLastImageMsg(NSString *toUser) {
+    id m = TweakFixService(@"CMessageMgr");
     SEL sel = NSSelectorFromString(@"GetLastImageMsg:");
     if (!m || ![m respondsToSelector:sel]) {
         return nil;
@@ -664,8 +1350,8 @@ static id ABFetchLastImageMsg(NSString *toUser) {
     }
 }
 
-static BOOL ABTriggerImageUpload(id wrap) {
-    id m = ABService(@"CMessageMgr");
+static BOOL TweakFixTriggerImageUpload(id wrap) {
+    id m = TweakFixService(@"CMessageMgr");
     SEL sel = NSSelectorFromString(@"StartUploadImageMsg:MsgWrap:");
     if (!m || !wrap) {
         return NO;
@@ -674,14 +1360,14 @@ static BOOL ABTriggerImageUpload(id wrap) {
         ((void (*)(id, SEL, id, id))objc_msgSend)(m, sel, nil, wrap);
         return YES;
     } @catch (NSException *e) {
-        TFLog(@"[Send] StartUploadImageMsg 异常：%@", e.reason);
+        TweakFixLog(@"[Send] StartUploadImageMsg 异常：%@", e.reason);
         return NO;
     }
 }
 
-static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
+static BOOL TweakFixSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
     if (toUser.length == 0 || path.length == 0) {
-        ABNoteSend(@"图片发送中止：toUser 或 path 为空");
+        TweakFixNoteSend(@"图片发送中止：toUser 或 path 为空");
         return NO;
     }
     UIImage *image = [UIImage imageWithContentsOfFile:path];
@@ -689,13 +1375,13 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
         image = [UIImage imageWithData:data];
     }
     if (!image || data.length == 0) {
-        ABNoteSend(@"图片解码失败：%@", path.lastPathComponent);
-        return ABSendFileAtPath(toUser, path);
+        TweakFixNoteSend(@"图片解码失败：%@", path.lastPathComponent);
+        return TweakFixSendFileAtPath(toUser, path);
     }
 
     // 参考 wechat-ai-chat-analysis：WeixinContentLogicController 表单 + AddMsg:(收件人, wrap)
     Class wxLogicCls = NSClassFromString(@"WeixinContentLogicController");
-    id wxMgr = ABService(@"CMessageMgr");
+    id wxMgr = TweakFixService(@"CMessageMgr");
     if (wxLogicCls && wxMgr) {
         @try {
             id wl = [[wxLogicCls alloc] init];
@@ -713,38 +1399,38 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
                 SEL aSel = NSSelectorFromString(@"AddMsg:MsgWrap:");
                 if ([wxMgr respondsToSelector:aSel]) {
                     ((void (*)(id, SEL, id, id))objc_msgSend)(wxMgr, aSel, toUser, wWrap);
-                    ABNoteSend(@"参考实现：FormImageMsg + AddMsg(to,wrap)：to=%@", [wWrap valueForKey:@"m_nsToUsr"] ?: @"?");
+                    TweakFixNoteSend(@"参考实现：FormImageMsg + AddMsg(to,wrap)：to=%@", [wWrap valueForKey:@"m_nsToUsr"] ?: @"?");
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        id last = ABFetchLastImageMsg(toUser);
-                        unsigned lid = last ? (unsigned)ABGetUInt(last, @"m_uiMesLocalID") : 0;
+                        id last = TweakFixFetchLastImageMsg(toUser);
+                        unsigned lid = last ? (unsigned)TweakFixGetUInt(last, @"m_uiMesLocalID") : 0;
                         NSString *lto = last ? ([last valueForKey:@"m_nsToUsr"] ?: @"") : @"";
-                        ABNoteSend(@"参考实现复核：localID=%u to=%@", lid, lto.length ? lto : @"无");
+                        TweakFixNoteSend(@"参考实现复核：localID=%u to=%@", lid, lto.length ? lto : @"无");
                         if (last && lid != 0 && [lto isEqualToString:toUser]) {
-                            if (ABTriggerImageUpload(last)) {
-                                ABNoteSend(@"图片已入库并触发上传：localID=%u", lid);
+                            if (TweakFixTriggerImageUpload(last)) {
+                                TweakFixNoteSend(@"图片已入库并触发上传：localID=%u", lid);
                             }
                         }
                     });
                     return YES;
                 }
             } else {
-                ABNoteSend(@"参考实现：FormImageMsg 返回 nil，转入原有链路");
+                TweakFixNoteSend(@"参考实现：FormImageMsg 返回 nil，转入原有链路");
             }
         } @catch (NSException *e) {
-            ABNoteSend(@"参考实现异常：%@，转入原有链路", e.reason);
+            TweakFixNoteSend(@"参考实现异常：%@，转入原有链路", e.reason);
         }
     }
     Class logicCls = NSClassFromString(@"BaseMsgContentLogicController");
     if (!logicCls) {
-        ABNoteSend(@"BaseMsgContentLogicController 不存在，回退文件消息");
-        return ABSendFileAtPath(toUser, path);
+        TweakFixNoteSend(@"BaseMsgContentLogicController 不存在，回退文件消息");
+        return TweakFixSendFileAtPath(toUser, path);
     }
 
     @try {
         // 优先用最近打开过的聊天控制器（自带会话上下文），其次查管理器缓存，最后 alloc/init
-        id logic = gABLastLogicController;
+        id logic = gTweakFixLastLogicController;
         BOOL realLogic __attribute__((unused)) = (logic != nil);
-        id contactMgr = ABService(@"CContactMgr");
+        id contactMgr = TweakFixService(@"CContactMgr");
         SEL contactSel = NSSelectorFromString(@"getContactByName:");
         id contact = (contactMgr && [contactMgr respondsToSelector:contactSel])
             ? ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, contactSel, toUser) : nil;
@@ -757,8 +1443,8 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
                 @try { contact = ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, NSSelectorFromString(@"getContactByNameFromCache:"), toUser); } @catch (NSException *e) { contact = nil; }
             }
         }
-        id logicMgr = ABService(@"MMMsgLogicManager");
-        ABNoteSend(@"联系人=%@ 逻辑管理器=%@", contact ? NSStringFromClass([contact class]) : @"无", logicMgr ? @"有" : @"无");
+        id logicMgr = TweakFixService(@"MMMsgLogicManager");
+        TweakFixNoteSend(@"联系人=%@ 逻辑管理器=%@", contact ? NSStringFromClass([contact class]) : @"无", logicMgr ? @"有" : @"无");
         if (logicMgr && contact) {
             SEL cacheSel = NSSelectorFromString(@"GetLogicControllerFromCacheWithContact:");
             if ([logicMgr respondsToSelector:cacheSel]) {
@@ -776,7 +1462,7 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
             }
         }
         if (logic) {
-            ABNoteSend(@"复用聊天控制器（%@）", toUser);
+            TweakFixNoteSend(@"复用聊天控制器（%@）", toUser);
         }
         if (!logic && logicMgr && contact) {
             SEL genSel = NSSelectorFromString(@"GenOtherBaseMsgControllerByContact:searchScene:extraInfo:");
@@ -785,10 +1471,10 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
                     id gen = ((id (*)(id, SEL, id, NSUInteger, id))objc_msgSend)(logicMgr, genSel, contact, (NSUInteger)0, nil);
                     if (gen) {
                         logic = gen;
-                        ABNoteSend(@"用 GenOtherBaseMsgController 生成会话控制器（%@）", NSStringFromClass([gen class]));
+                        TweakFixNoteSend(@"用 GenOtherBaseMsgController 生成会话控制器（%@）", NSStringFromClass([gen class]));
                     }
                 } @catch (NSException *e) {
-                    ABNoteSend(@"GenOtherBaseMsgController 异常：%@", e.reason);
+                    TweakFixNoteSend(@"GenOtherBaseMsgController 异常：%@", e.reason);
                 }
             }
         }
@@ -806,22 +1492,22 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
                 }
             }
             logic = [[useCls alloc] init];
-            ABNoteSend(@"未捕获聊天控制器，改用新建实例（%@）", NSStringFromClass(useCls));
+            TweakFixNoteSend(@"未捕获聊天控制器，改用新建实例（%@）", NSStringFromClass(useCls));
         }
         // 脱离聊天上下文时控制器没有会话名，FormImageMsg 会直接返回 nil
-        ABSetObject(logic, @"setM_nsChatName:", toUser);
-        ABSetObject(logic, @"setM_nsToUsr:", toUser);
+        TweakFixSetObject(logic, @"setM_nsChatName:", toUser);
+        TweakFixSetObject(logic, @"setM_nsToUsr:", toUser);
         SEL chatSel = NSSelectorFromString(@"getChatName");
         if ([logic respondsToSelector:chatSel]) {
             id cn = nil;
             @try { cn = ((id (*)(id, SEL))objc_msgSend)(logic, chatSel); } @catch (NSException *e) { cn = nil; }
-            ABNoteSend(@"控制器上下文：chatName=%@ toUsr=%@", cn ?: @"nil", [logic valueForKey:@"m_nsToUsr"] ?: @"nil");
+            TweakFixNoteSend(@"控制器上下文：chatName=%@ toUsr=%@", cn ?: @"nil", [logic valueForKey:@"m_nsToUsr"] ?: @"nil");
         }
         SEL canSel = NSSelectorFromString(@"CanSendImageMsg:");
         if ([logic respondsToSelector:canSel]) {
             BOOL can = NO;
             @try { can = ((BOOL (*)(id, SEL, id))objc_msgSend)(logic, canSel, toUser); } @catch (NSException *e) { can = NO; }
-            ABNoteSend(@"CanSendImageMsg(%@)=%d", toUser, can ? 1 : 0);
+            TweakFixNoteSend(@"CanSendImageMsg(%@)=%d", toUser, can ? 1 : 0);
         }
         SEL formSel = NSSelectorFromString(@"FormImageMsg:withImage:withData:");
         id wrap = nil;
@@ -838,65 +1524,65 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
             SEL adjSel = NSSelectorFromString(@"AdjustMsgFromToUserWithChatName:MsgWrap:");
             if ([logic respondsToSelector:adjSel]) {
                 ((void (*)(id, SEL, id, id))objc_msgSend)(logic, adjSel, toUser, wrap);
-                ABNoteSend(@"wrap 已按会话名修正：to=%@", [wrap valueForKey:@"m_nsToUsr"] ?: @"?");
+                TweakFixNoteSend(@"wrap 已按会话名修正：to=%@", [wrap valueForKey:@"m_nsToUsr"] ?: @"?");
             }
             SEL simSel = NSSelectorFromString(@"SendImageMessage:withData:ImageInfo:");
             if ([logic respondsToSelector:simSel]) {
                 @try {
                     ((void (*)(id, SEL, id, id, id))objc_msgSend)(logic, simSel, image, data, nil);
-                    ABNoteSend(@"尝试 SendImageMessage(image,data,nil)：chatName=%@", [logic valueForKey:@"m_nsChatName"] ?: @"?");
+                    TweakFixNoteSend(@"尝试 SendImageMessage(image,data,nil)：chatName=%@", [logic valueForKey:@"m_nsChatName"] ?: @"?");
                 } @catch (NSException *e) {
-                    ABNoteSend(@"SendImageMessage 异常：%@", e.reason);
+                    TweakFixNoteSend(@"SendImageMessage 异常：%@", e.reason);
                 }
             }
             SEL sendWrapSel = NSSelectorFromString(@"SendMessageWrap:");
             if ([logic respondsToSelector:sendWrapSel]) {
                 @try {
                     ((void (*)(id, SEL, id))objc_msgSend)(logic, sendWrapSel, wrap);
-                    ABNoteSend(@"已用会话控制器发送 wrap：to=%@", [wrap valueForKey:@"m_nsToUsr"] ?: @"?");
+                    TweakFixNoteSend(@"已用会话控制器发送 wrap：to=%@", [wrap valueForKey:@"m_nsToUsr"] ?: @"?");
                 } @catch (NSException *e) {
-                    ABNoteSend(@"SendMessageWrap 异常：%@", e.reason);
+                    TweakFixNoteSend(@"SendMessageWrap 异常：%@", e.reason);
                 }
             } else {
-                ABNoteSend(@"控制器缺 SendMessageWrap:，稍后走 AddMsg 兜底");
+                TweakFixNoteSend(@"控制器缺 SendMessageWrap:，稍后走 AddMsg 兜底");
             }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                id last = ABFetchLastImageMsg(toUser);
-                unsigned lidWrap = (unsigned)ABGetUInt(wrap, @"m_uiMesLocalID");
-                unsigned lidLast = last ? (unsigned)ABGetUInt(last, @"m_uiMesLocalID") : 0;
-                ABNoteSend(@"图片复核：wrap.localID=%u 会话末条.localID=%u to=%@",
+                id last = TweakFixFetchLastImageMsg(toUser);
+                unsigned lidWrap = (unsigned)TweakFixGetUInt(wrap, @"m_uiMesLocalID");
+                unsigned lidLast = last ? (unsigned)TweakFixGetUInt(last, @"m_uiMesLocalID") : 0;
+                TweakFixNoteSend(@"图片复核：wrap.localID=%u 会话末条.localID=%u to=%@",
                            lidWrap, lidLast, last ? ([last valueForKey:@"m_nsToUsr"] ?: @"?") : @"无");
                 NSString *lastTo = last ? ([last valueForKey:@"m_nsToUsr"] ?: @"") : @"";
                 if (last && lidLast != 0 && [lastTo isEqualToString:toUser]) {
-                    ABNoteSend(@"图片已入库且收件人正确：localID=%u", lidLast);
+                    TweakFixNoteSend(@"图片已入库且收件人正确：localID=%u", lidLast);
                     return;
                 }
                 if (last && lidLast != 0) {
-                    if (ABTriggerImageUpload(last)) {
-                        ABNoteSend(@"已触发图片上传（localID=%u）", lidLast);
+                    if (TweakFixTriggerImageUpload(last)) {
+                        TweakFixNoteSend(@"已触发图片上传（localID=%u）", lidLast);
                     }
                     return;
                 }
-                id mgr = ABService(@"CMessageMgr");
+                id mgr = TweakFixService(@"CMessageMgr");
                 SEL addSel = NSSelectorFromString(@"AddMsg:MsgWrap:");
                 if (mgr && [mgr respondsToSelector:addSel]) {
                     ((void (*)(id, SEL, id, id))objc_msgSend)(mgr, addSel, wrap, nil);
-                    ABNoteSend(@"入库尝试A（AddMsg:wrap,nil）");
+                    TweakFixNoteSend(@"入库尝试A（AddMsg:wrap,nil）");
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        if (ABGetUInt(wrap, @"m_uiMesLocalID") == 0) {
+                        if (TweakFixGetUInt(wrap, @"m_uiMesLocalID") == 0) {
                             ((void (*)(id, SEL, id, id))objc_msgSend)(mgr, addSel, nil, wrap);
-                            ABNoteSend(@"入库尝试B（AddMsg:nil,wrap）");
+                            TweakFixNoteSend(@"入库尝试B（AddMsg:nil,wrap）");
                         }
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                            unsigned l2 = (unsigned)ABGetUInt(wrap, @"m_uiMesLocalID");
-                            ABNoteSend(@"入库结果：localID=%u to=%@", l2, [wrap valueForKey:@"m_nsToUsr"] ?: @"?");
-                            if (ABTriggerImageUpload(wrap)) {
-                                ABNoteSend(@"已触发图片上传（wrap）");
+                            unsigned l2 = (unsigned)TweakFixGetUInt(wrap, @"m_uiMesLocalID");
+                            TweakFixNoteSend(@"入库结果：localID=%u to=%@", l2, [wrap valueForKey:@"m_nsToUsr"] ?: @"?");
+                            if (TweakFixTriggerImageUpload(wrap)) {
+                                TweakFixNoteSend(@"已触发图片上传（wrap）");
                             }
                         });
                     });
                 } else {
-                    ABNoteSend(@"AddMsg 不可用，图片无法入库");
+                    TweakFixNoteSend(@"AddMsg 不可用，图片无法入库");
                 }
             });
             return YES;
@@ -905,19 +1591,19 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
             SEL sendSel = NSSelectorFromString(@"SendImageMessage:withData:ImageInfo:");
             if ([logic respondsToSelector:sendSel]) {
                 ((void (*)(id, SEL, id, id, id))objc_msgSend)(logic, sendSel, toUser, data, nil);
-                ABNoteSend(@"图片改走 SendImageMessage（%@×%@，%lu bytes）",
+                TweakFixNoteSend(@"图片改走 SendImageMessage（%@×%@，%lu bytes）",
                            @(image.size.width), @(image.size.height), (unsigned long)data.length);
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    id m = ABService(@"CMessageMgr");
+                    id m = TweakFixService(@"CMessageMgr");
                     SEL lastSel = NSSelectorFromString(@"GetLastImageMsg:");
                     if (m && [m respondsToSelector:lastSel]) {
                         id last = ((id (*)(id, SEL, id))objc_msgSend)(m, lastSel, toUser);
                         if (last) {
-                            ABNoteSend(@"图片已建档：localID=%u to=%@",
-                                       (unsigned)ABGetUInt(last, @"m_uiMesLocalID"),
+                            TweakFixNoteSend(@"图片已建档：localID=%u to=%@",
+                                       (unsigned)TweakFixGetUInt(last, @"m_uiMesLocalID"),
                                        [last valueForKey:@"m_nsToUsr"] ?: @"?");
                         } else {
-                            ABNoteSend(@"图片未建档：GetLastImageMsg 返回 nil");
+                            TweakFixNoteSend(@"图片未建档：GetLastImageMsg 返回 nil");
                         }
                     }
                 });
@@ -925,32 +1611,32 @@ static BOOL ABSendImageAtPath(NSString *toUser, NSString *path, NSData *data) {
             }
         }
         if (!wrap) {
-            ABNoteSend(@"FormImageMsg 返回 nil（%@×%@），回退文件消息", @(image.size.width), @(image.size.height));
-            return ABSendFileAtPath(toUser, path);
+            TweakFixNoteSend(@"FormImageMsg 返回 nil（%@×%@），回退文件消息", @(image.size.width), @(image.size.height));
+            return TweakFixSendFileAtPath(toUser, path);
         }
-        ABSetObject(wrap, @"setM_nsToUsr:", toUser);
+        TweakFixSetObject(wrap, @"setM_nsToUsr:", toUser);
         SEL adjustSel = NSSelectorFromString(@"AdjustMsgBeforeSendWithChatName:MsgWrap:");
         if ([logic respondsToSelector:adjustSel]) {
             ((void (*)(id, SEL, id, id))objc_msgSend)(logic, adjustSel, toUser, wrap);
         }
-        BOOL added = ABAddMessageWrapToSend(wrap, toUser);
-        id mgr = ABService(@"CMessageMgr");
+        BOOL added = TweakFixAddMessageWrapToSend(wrap, toUser);
+        id mgr = TweakFixService(@"CMessageMgr");
         SEL uploadSel = NSSelectorFromString(@"StartUploadImageMsg:MsgWrap:");
         if (added && mgr && [mgr respondsToSelector:uploadSel]) {
             ((void (*)(id, SEL, id, id))objc_msgSend)(mgr, uploadSel, toUser, wrap);
-            ABNoteSend(@"图片已提交上传：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
+            TweakFixNoteSend(@"图片已提交上传：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
             return YES;
         }
-        ABNoteSend(@"图片链路不可用（added=%@ upload=%@），回退文件消息", added ? @"1" : @"0",
+        TweakFixNoteSend(@"图片链路不可用（added=%@ upload=%@），回退文件消息", added ? @"1" : @"0",
                    (mgr && [mgr respondsToSelector:uploadSel]) ? @"1" : @"0");
     } @catch (NSException *exception) {
-        ABNoteSend(@"图片发送异常：%@，回退文件消息", exception.reason);
+        TweakFixNoteSend(@"图片发送异常：%@，回退文件消息", exception.reason);
     }
-    return ABSendFileAtPath(toUser, path);
+    return TweakFixSendFileAtPath(toUser, path);
 }
 
 // 任意音频 → 16k 单声道 PCM16
-static NSData *ABPCM16ForVoice(NSString *path) {
+static NSData *TweakFixPCM16ForVoice(NSString *path) {
     @try {
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
         NSError *error = nil;
@@ -992,8 +1678,8 @@ static NSData *ABPCM16ForVoice(NSString *path) {
 }
 
 // 用微信自带的 MJSilkCodec 把 PCM 编成 SILK（微信语音的原生格式）
-static NSData *ABSilkForVoice(NSString *path) {
-    NSData *pcm = ABPCM16ForVoice(path);
+static NSData *TweakFixSilkForVoice(NSString *path) {
+    NSData *pcm = TweakFixPCM16ForVoice(path);
     if (pcm.length == 0) return nil;
     Class codec = NSClassFromString(@"MJSilkCodec");
     SEL encodeSel = NSSelectorFromString(@"encodeToSilkFromPCMData:");
@@ -1007,9 +1693,9 @@ static NSData *ABSilkForVoice(NSString *path) {
 }
 
 // 语音：先转 SILK（微信原生语音格式），再 CMessageWrap(type 34) + RecordUploadCDNMgr 上传
-static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
+static BOOL TweakFixSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
     if (toUser.length == 0 || data.length == 0) {
-        ABNoteSend(@"语音发送中止：数据为空");
+        TweakFixNoteSend(@"语音发送中止：数据为空");
         return NO;
     }
     double seconds = 0;
@@ -1022,17 +1708,17 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
     if (!isfinite(seconds) || seconds <= 0) {
         seconds = 1.0;
     }
-    NSData *silk = ABSilkForVoice(path);
+    NSData *silk = TweakFixSilkForVoice(path);
     if (silk.length > 0) {
         data = silk;
-        ABNoteSend(@"语音已转 SILK：%@（%lu bytes）", path.lastPathComponent, (unsigned long)silk.length);
+        TweakFixNoteSend(@"语音已转 SILK：%@（%lu bytes）", path.lastPathComponent, (unsigned long)silk.length);
     } else {
-        ABNoteSend(@"语音 SILK 转码失败，按原始数据发送：%@", path.lastPathComponent);
+        TweakFixNoteSend(@"语音 SILK 转码失败，按原始数据发送：%@", path.lastPathComponent);
     }
-    id wrap = ABMakeMessageWrap(34, toUser, @"");
+    id wrap = TweakFixMakeMessageWrap(34, toUser, @"");
     if (!wrap) {
-        ABNoteSend(@"语音消息包装创建失败，回退文件消息");
-        return ABSendFileAtPath(toUser, path);
+        TweakFixNoteSend(@"语音消息包装创建失败，回退文件消息");
+        return TweakFixSendFileAtPath(toUser, path);
     }
     // 校准自原生语音：voiceformat=4，且 content 必须是 <voicemsg .../> XML
     unsigned int voiceSeconds = (unsigned int)ceil(seconds);
@@ -1051,44 +1737,44 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
     if (voiceExtCls) {
         @try {
             id ext = [[voiceExtCls alloc] init];
-            ABSetUInt(ext, @"setM_uiVoiceFormat:", 4);
-            ABSetUInt(ext, @"setM_uiVoiceTime:", voiceSeconds);
-            ABSetUInt(ext, @"setM_uiVoiceEndFlag:", 1);
-            ABSetUInt(ext, @"setM_uiVoiceCancelFlag:", 0);
-            ABSetObject(ext, @"setM_dtVoice:", data);
+            TweakFixSetUInt(ext, @"setM_uiVoiceFormat:", 4);
+            TweakFixSetUInt(ext, @"setM_uiVoiceTime:", voiceSeconds);
+            TweakFixSetUInt(ext, @"setM_uiVoiceEndFlag:", 1);
+            TweakFixSetUInt(ext, @"setM_uiVoiceCancelFlag:", 0);
+            TweakFixSetObject(ext, @"setM_dtVoice:", data);
             [wrap setValue:ext forKey:@"m_extendInfoWithMsgType"];
-            ABNoteSend(@"语音 extendInfo 已写入（fmt=%u，time=%u）", ABGetUInt(ext, @"m_uiVoiceFormat"), ABGetUInt(ext, @"m_uiVoiceTime"));
+            TweakFixNoteSend(@"语音 extendInfo 已写入（fmt=%u，time=%u）", TweakFixGetUInt(ext, @"m_uiVoiceFormat"), TweakFixGetUInt(ext, @"m_uiVoiceTime"));
         } @catch (NSException *exception) {
-            ABNoteSend(@"语音 extendInfo 写入异常：%@", exception.reason);
+            TweakFixNoteSend(@"语音 extendInfo 写入异常：%@", exception.reason);
         }
     }
-    ABSetObject(wrap, @"setM_dtVoice:", data);
-    ABSetUInt(wrap, @"setM_uiVoiceTime:", voiceSeconds);
-    ABSetUInt(wrap, @"setM_uiVoiceFormat:", 4);
-    ABSetUInt(wrap, @"setM_uiVoiceEndFlag:", 1);
-    ABSetUInt(wrap, @"setM_uiVoiceCancelFlag:", 0);
-    ABSetObject(wrap, @"setM_nsContent:", voiceXML);
-    ABNoteSend(@"语音消息已按原生格式构造（fmt=4，voicelength=%u）", voiceMS);
-    id msgMgr = ABService(@"CMessageMgr");
+    TweakFixSetObject(wrap, @"setM_dtVoice:", data);
+    TweakFixSetUInt(wrap, @"setM_uiVoiceTime:", voiceSeconds);
+    TweakFixSetUInt(wrap, @"setM_uiVoiceFormat:", 4);
+    TweakFixSetUInt(wrap, @"setM_uiVoiceEndFlag:", 1);
+    TweakFixSetUInt(wrap, @"setM_uiVoiceCancelFlag:", 0);
+    TweakFixSetObject(wrap, @"setM_nsContent:", voiceXML);
+    TweakFixNoteSend(@"语音消息已按原生格式构造（fmt=4，voicelength=%u）", voiceMS);
+    id msgMgr = TweakFixService(@"CMessageMgr");
     // 原生发送顺序：AudioSender prepareSend → addMessageToDB → AddMsg
-    id audioSender = ABService(@"AudioSender");
+    id audioSender = TweakFixService(@"AudioSender");
     if (audioSender) {
         SEL prepSel2 = NSSelectorFromString(@"prepareSend:");
         if ([audioSender respondsToSelector:prepSel2]) {
             @try {
                 BOOL prep = ((BOOL (*)(id, SEL, id))objc_msgSend)(audioSender, prepSel2, wrap);
-                ABNoteSend(@"语音 prepareSend 返回 %d", (int)prep);
+                TweakFixNoteSend(@"语音 prepareSend 返回 %d", (int)prep);
             } @catch (NSException *exception) {
-                ABNoteSend(@"语音 prepareSend 异常：%@", exception.reason);
+                TweakFixNoteSend(@"语音 prepareSend 异常：%@", exception.reason);
             }
         }
         SEL dbSel2 = NSSelectorFromString(@"addMessageToDB:");
         if ([audioSender respondsToSelector:dbSel2]) {
             @try {
                 BOOL dbOK = ((BOOL (*)(id, SEL, id))objc_msgSend)(audioSender, dbSel2, wrap);
-                ABNoteSend(@"语音 addMessageToDB 返回 %d", (int)dbOK);
+                TweakFixNoteSend(@"语音 addMessageToDB 返回 %d", (int)dbOK);
             } @catch (NSException *exception) {
-                ABNoteSend(@"语音 addMessageToDB 异常：%@", exception.reason);
+                TweakFixNoteSend(@"语音 addMessageToDB 异常：%@", exception.reason);
             }
         }
     }
@@ -1097,16 +1783,16 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
     SEL addRecordSel = NSSelectorFromString(@"AddRecordMsg:MsgWrap:");
     if (msgMgr && [msgMgr respondsToSelector:addRecordSel]) {
         ((void (*)(id, SEL, id, id))objc_msgSend)(msgMgr, addRecordSel, toUser, wrap);
-        added = ABGetUInt(wrap, @"m_uiMesLocalID") > 0;
-        ABNoteSend(@"语音已由 AddRecordMsg 创建（localID=%u）", ABGetUInt(wrap, @"m_uiMesLocalID"));
+        added = TweakFixGetUInt(wrap, @"m_uiMesLocalID") > 0;
+        TweakFixNoteSend(@"语音已由 AddRecordMsg 创建（localID=%u）", TweakFixGetUInt(wrap, @"m_uiMesLocalID"));
     }
     if (!added) {
-        added = ABAddMessageWrapToSend(wrap, toUser);
-        ABNoteSend(@"语音已由 AddMsg 创建（localID=%u）", ABGetUInt(wrap, @"m_uiMesLocalID"));
+        added = TweakFixAddMessageWrapToSend(wrap, toUser);
+        TweakFixNoteSend(@"语音已由 AddMsg 创建（localID=%u）", TweakFixGetUInt(wrap, @"m_uiMesLocalID"));
     }
     // 上传管理器按 localID 去微信私有目录取语音文件，把所有候选路径都写一遍
-    unsigned int localID = ABGetUInt(wrap, @"m_uiMesLocalID");
-    NSString *voiceSelfId = ABCurrentWxid() ?: @"";
+    unsigned int localID = TweakFixGetUInt(wrap, @"m_uiMesLocalID");
+    NSString *voiceSelfId = TweakFixCurrentWxid() ?: @"";
     NSString *docPath = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     Class utilCls = NSClassFromString(@"CUtility");
     NSMutableArray<NSString *> *voicePaths = [NSMutableArray array];
@@ -1137,9 +1823,9 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
         if ([data writeToFile:p atomically:YES]) [written addObject:p.lastPathComponent];
     }
     if (written.count > 0) {
-        ABNoteSend(@"语音已落位：%@（localID=%u）", [written componentsJoinedByString:@" / "], localID);
+        TweakFixNoteSend(@"语音已落位：%@（localID=%u）", [written componentsJoinedByString:@" / "], localID);
     } else {
-        ABNoteSend(@"语音落位失败（localID=%u）", localID);
+        TweakFixNoteSend(@"语音落位失败（localID=%u）", localID);
     }
     id mgr = nil;
     // m_oRecordUploadCDNMgr 是成员变量，没有 getter，只能走 KVC / ivar 直取
@@ -1150,18 +1836,18 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
             mgr = nil;
         }
         if (!mgr) {
-            mgr = ABGetObject(msgMgr, @"recordUploadCDNMgr");
+            mgr = TweakFixGetObject(msgMgr, @"recordUploadCDNMgr");
         }
         if (!mgr) {
-            mgr = ABGetObject(msgMgr, @"getRecordUploadCDNMgr");
+            mgr = TweakFixGetObject(msgMgr, @"getRecordUploadCDNMgr");
         }
     }
     if (!mgr) {
-        mgr = ABService(@"RecordUploadCDNMgr");
+        mgr = TweakFixService(@"RecordUploadCDNMgr");
     }
     // AudioSender 才是原生发送路径：先按它自己的文件名落盘，再按分片登记上传任务
     BOOL nativePartAdded = NO;
-    id audioSnd = ABService(@"AudioSender");
+    id audioSnd = TweakFixService(@"AudioSender");
     if (audioSnd && localID > 0) {
         SEL realNameSel = NSSelectorFromString(@"getAudioFileName:");
         if ([audioSnd respondsToSelector:realNameSel]) {
@@ -1170,13 +1856,13 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
                 if (realPath.length > 0 && [realPath isKindOfClass:[NSString class]]) {
                     [[NSFileManager defaultManager] createDirectoryAtPath:[realPath stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
                     [data writeToFile:realPath atomically:YES];
-                    ABNoteSend(@"语音已写入原生文件名：%@", realPath.lastPathComponent);
+                    TweakFixNoteSend(@"语音已写入原生文件名：%@", realPath.lastPathComponent);
                 }
             } @catch (NSException *exception) {
-                ABNoteSend(@"getAudioFileName 异常：%@", exception.reason);
+                TweakFixNoteSend(@"getAudioFileName 异常：%@", exception.reason);
             }
         }
-        id uploader = ABService(@"UploadVoiceCDNMgr");
+        id uploader = TweakFixService(@"UploadVoiceCDNMgr");
         if (!uploader) {
             @try {
                 uploader = [audioSnd valueForKey:@"m_upload"];
@@ -1188,7 +1874,7 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
         BOOL uploaderIsClass = class_isMetaClass(uploaderCls);
         SEL addPartSel = NSSelectorFromString(@"AddNewPart:LocalID:n64SvrID:Offset:Len:VoiceTime:CreateTime:EndFlag:CancelFlag:VoiceFormat:ForwardFlag:msgSource:");
         BOOL canAddPart = (uploader && !uploaderIsClass && [uploader respondsToSelector:addPartSel]);
-        ABNoteSend(@"语音上传器=%@（类对象=%d，可AddNewPart=%d）",
+        TweakFixNoteSend(@"语音上传器=%@（类对象=%d，可AddNewPart=%d）",
                    uploader ? NSStringFromClass([uploader class]) : @"nil", (int)uploaderIsClass, (int)canAddPart);
         if (uploader && !uploaderIsClass && !canAddPart) {
             NSMutableArray<NSString *> *hits = [NSMutableArray array];
@@ -1207,7 +1893,7 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
                 if (methods) free(methods);
                 c = class_getSuperclass(c);
             }
-            ABNoteSend(@"上传器方法：%@", [hits componentsJoinedByString:@" | "]);
+            TweakFixNoteSend(@"上传器方法：%@", [hits componentsJoinedByString:@" | "]);
         }
         if (canAddPart) {
             @try {
@@ -1216,14 +1902,14 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
                     uploader, addPartSel, wrap, localID, 0LL, 0, (unsigned int)data.length,
                     voiceSeconds * 1000, now, 1, 0, 4, 0, @"");
                 nativePartAdded = YES;
-                ABNoteSend(@"语音已登记上传分片（AddNewPart：%lu bytes）", (unsigned long)data.length);
+                TweakFixNoteSend(@"语音已登记上传分片（AddNewPart：%lu bytes）", (unsigned long)data.length);
                 SEL startSendSel = NSSelectorFromString(@"startSend");
                 if ([uploader respondsToSelector:startSendSel]) {
                     ((void (*)(id, SEL))objc_msgSend)(uploader, startSendSel);
-                    ABNoteSend(@"语音已触发 startSend");
+                    TweakFixNoteSend(@"语音已触发 startSend");
                 }
             } @catch (NSException *exception) {
-                ABNoteSend(@"AddNewPart/startSend 异常：%@", exception.reason);
+                TweakFixNoteSend(@"AddNewPart/startSend 异常：%@", exception.reason);
             }
         }
     }
@@ -1237,38 +1923,38 @@ static BOOL ABSendVoiceAtPath(NSString *toUser, NSString *path, NSData *data) {
             } @catch (NSException *exception) {}
         }
         ((void (*)(id, SEL, id))objc_msgSend)(mgr, uploadSel, wrap);
-        ABNoteSend(@"语音已提交上传：%@（%.1fs，%lu bytes）", path.lastPathComponent, seconds, (unsigned long)data.length);
+        TweakFixNoteSend(@"语音已提交上传：%@（%.1fs，%lu bytes）", path.lastPathComponent, seconds, (unsigned long)data.length);
         // 显式驱动队列（StartUploadRecordMsg 只是入队/标记）
         SEL checkSel = NSSelectorFromString(@"CheckCDNUploadMsgQueue");
         if ([mgr respondsToSelector:checkSel]) {
             ((void (*)(id, SEL))objc_msgSend)(mgr, checkSel);
-            ABNoteSend(@"语音已推动上传队列（CheckCDNUploadMsgQueue）");
+            TweakFixNoteSend(@"语音已推动上传队列（CheckCDNUploadMsgQueue）");
         }
         SEL uploadDataSel = NSSelectorFromString(@"UploadRecordData");
         if ([mgr respondsToSelector:uploadDataSel]) {
             ((void (*)(id, SEL))objc_msgSend)(mgr, uploadDataSel);
-            ABNoteSend(@"语音已推动上传数据（UploadRecordData）");
+            TweakFixNoteSend(@"语音已推动上传数据（UploadRecordData）");
         }
         return YES;
     }
-    ABNoteSend(@"语音上传链路不可用（added=%@，mgr=%@）", added ? @"1" : @"0", mgr ? @"1" : @"0");
-    return ABSendFileAtPath(toUser, path);
+    TweakFixNoteSend(@"语音上传链路不可用（added=%@，mgr=%@）", added ? @"1" : @"0", mgr ? @"1" : @"0");
+    return TweakFixSendFileAtPath(toUser, path);
 }
 
 // 表情（GIF/动图）：CEmoticonMgr 生成表情消息 → CEmoticonUploadMgr 上传
-static BOOL ABSendStickerAtPath(NSString *toUser, NSString *path, NSData *data) {
+static BOOL TweakFixSendStickerAtPath(NSString *toUser, NSString *path, NSData *data) {
     if (toUser.length == 0 || data.length == 0) {
-        ABNoteSend(@"表情发送中止：数据为空");
+        TweakFixNoteSend(@"表情发送中止：数据为空");
         return NO;
     }
     Class emoticonCls = NSClassFromString(@"CEmoticonMgr");
     SEL msgSel = NSSelectorFromString(@"emoticonMsgForImageData:errorMsg:");
     if (!emoticonCls || ![emoticonCls respondsToSelector:msgSel]) {
-        ABNoteSend(@"CEmoticonMgr 表情入口不可用，回退图片消息");
-        return ABSendImageAtPath(toUser, path, data);
+        TweakFixNoteSend(@"CEmoticonMgr 表情入口不可用，回退图片消息");
+        return TweakFixSendImageAtPath(toUser, path, data);
     }
     // 先把 GIF 作为自定义表情入库，拿到带 MD5 的表情对象，再生成短 XML 的表情消息
-    id emoticonOwner = ABService(@"CEmoticonMgr");
+    id emoticonOwner = TweakFixService(@"CEmoticonMgr");
     @try {
         if (!emoticonOwner) { emoticonOwner = [[emoticonCls alloc] init]; }
     } @catch (NSException *e) { emoticonOwner = nil; }
@@ -1278,7 +1964,7 @@ static BOOL ABSendStickerAtPath(NSString *toUser, NSString *path, NSData *data) 
         @try {
             addWrap = ((id (*)(id, SEL, id, id, BOOL))objc_msgSend)(emoticonOwner, addCustomSel, data, nil, YES);
         } @catch (NSException *e) {
-            ABNoteSend(@"自定义表情入库异常：%@", e.reason);
+            TweakFixNoteSend(@"自定义表情入库异常：%@", e.reason);
         }
     }
     NSString *errMsg = nil;
@@ -1293,19 +1979,19 @@ static BOOL ABSendStickerAtPath(NSString *toUser, NSString *path, NSData *data) 
         wrap = ((id (*)(id, SEL, id, NSString **))objc_msgSend)(emoticonCls, msgSel, data, &errMsg);
     }
     if (!wrap) {
-        ABNoteSend(@"表情消息生成失败：%@，回退图片消息", errMsg ?: @"未知原因");
-        return ABSendImageAtPath(toUser, path, data);
+        TweakFixNoteSend(@"表情消息生成失败：%@，回退图片消息", errMsg ?: @"未知原因");
+        return TweakFixSendImageAtPath(toUser, path, data);
     }
-    NSString *selfId = ABCurrentWxid();
+    NSString *selfId = TweakFixCurrentWxid();
     if (selfId.length > 0) {
-        ABSetObject(wrap, @"setM_nsFromUsr:", selfId);
+        TweakFixSetObject(wrap, @"setM_nsFromUsr:", selfId);
     }
-    ABSetObject(wrap, @"setM_nsToUsr:", toUser);
-    ABSetUInt(wrap, @"setM_uiCreateTime:", (unsigned int)[[NSDate date] timeIntervalSince1970]);
-    ABSetUInt(wrap, @"setM_uiStatus:", 1);
+    TweakFixSetObject(wrap, @"setM_nsToUsr:", toUser);
+    TweakFixSetUInt(wrap, @"setM_uiCreateTime:", (unsigned int)[[NSDate date] timeIntervalSince1970]);
+    TweakFixSetUInt(wrap, @"setM_uiStatus:", 1);
 
     // 优先：与图片同路径，直接交给 CMessageMgr 入库（微信内部建消息+排队上传）
-    id cm = ABService(@"CMessageMgr");
+    id cm = TweakFixService(@"CMessageMgr");
     if (!cm) {
         Class cmCls = NSClassFromString(@"CMessageMgr");
         if ([cmCls respondsToSelector:NSSelectorFromString(@"sharedInstance")]) {
@@ -1317,33 +2003,33 @@ static BOOL ABSendStickerAtPath(NSString *toUser, NSString *path, NSData *data) 
         @try {
             NSString *content = [wrap valueForKey:@"m_nsContent"];
             NSString *src = [wrap valueForKey:@"m_nsMsgSource"];
-            ABNoteSend(@"表情 wrap 诊断：contentLen=%lu addWrap=%@ content=%.160@", (unsigned long)content.length, addWrap ? @"1" : @"0", content ?: @"");
-            ABNoteSend(@"表情 wrap 副诊断：srcLen=%lu src=%.120@ type=%u", (unsigned long)src.length, src ?: @"", (unsigned)ABGetUInt(wrap, @"m_uiMessageType"));
+            TweakFixNoteSend(@"表情 wrap 诊断：contentLen=%lu addWrap=%@ content=%.160@", (unsigned long)content.length, addWrap ? @"1" : @"0", content ?: @"");
+            TweakFixNoteSend(@"表情 wrap 副诊断：srcLen=%lu src=%.120@ type=%u", (unsigned long)src.length, src ?: @"", (unsigned)TweakFixGetUInt(wrap, @"m_uiMessageType"));
             ((void (*)(id, SEL, id, id))objc_msgSend)(cm, addSel, toUser, wrap);
-            ABNoteSend(@"表情消息已入库：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
+            TweakFixNoteSend(@"表情消息已入库：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 SEL lastSel = NSSelectorFromString(@"GetLastMsgToUsr:");
                 if ([cm respondsToSelector:lastSel]) {
                     id last = ((id (*)(id, SEL, id))objc_msgSend)(cm, lastSel, toUser);
-                    unsigned lid = last ? (unsigned)ABGetUInt(last, @"m_uiMesLocalID") : 0;
-                    unsigned mt = last ? (unsigned)ABGetUInt(last, @"m_uiMessageType") : 0;
-                    ABNoteSend(@"表情复核：localID=%u type=%u", lid, mt);
+                    unsigned lid = last ? (unsigned)TweakFixGetUInt(last, @"m_uiMesLocalID") : 0;
+                    unsigned mt = last ? (unsigned)TweakFixGetUInt(last, @"m_uiMessageType") : 0;
+                    TweakFixNoteSend(@"表情复核：localID=%u type=%u", lid, mt);
                 }
             });
             return YES;
         } @catch (NSException *e) {
-            ABNoteSend(@"表情入库异常：%@", e.reason);
+            TweakFixNoteSend(@"表情入库异常：%@", e.reason);
         }
     }
-    BOOL added = ABAddMessageWrapToSend(wrap, toUser);
-    id msgMgr = ABService(@"CMessageMgr");
-    id uploadMgr = ABGetObject(msgMgr, @"m_oEmoticonUploadMgr");
+    BOOL added = TweakFixAddMessageWrapToSend(wrap, toUser);
+    id msgMgr = TweakFixService(@"CMessageMgr");
+    id uploadMgr = TweakFixGetObject(msgMgr, @"m_oEmoticonUploadMgr");
     SEL startSel = NSSelectorFromString(@"StartUpload:");
     SEL insertSel = NSSelectorFromString(@"InsertMessageToUploadQueue:");
     SEL checkSel = NSSelectorFromString(@"CheckUpload");
     if (added && uploadMgr && [uploadMgr respondsToSelector:startSel]) {
         ((void (*)(id, SEL, id))objc_msgSend)(uploadMgr, startSel, wrap);
-        ABNoteSend(@"表情已提交上传：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
+        TweakFixNoteSend(@"表情已提交上传：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
         return YES;
     }
     if (added && uploadMgr && [uploadMgr respondsToSelector:insertSel]) {
@@ -1351,14 +2037,14 @@ static BOOL ABSendStickerAtPath(NSString *toUser, NSString *path, NSData *data) 
         if (inserted && [uploadMgr respondsToSelector:checkSel]) {
             ((void (*)(id, SEL))objc_msgSend)(uploadMgr, checkSel);
         }
-        ABNoteSend(@"表情已加入上传队列：%@（inserted=%@）", path.lastPathComponent, inserted ? @"1" : @"0");
+        TweakFixNoteSend(@"表情已加入上传队列：%@（inserted=%@）", path.lastPathComponent, inserted ? @"1" : @"0");
         return inserted;
     }
-    ABNoteSend(@"表情上传管理器不可用，回退图片消息");
-    return ABSendImageAtPath(toUser, path, data);
+    TweakFixNoteSend(@"表情上传管理器不可用，回退图片消息");
+    return TweakFixSendImageAtPath(toUser, path, data);
 }
 
-static UIImage *ABVideoThumbnail(NSString *path, double *outDuration) {
+static UIImage *TweakFixVideoThumbnail(NSString *path, double *outDuration) {
     UIImage *thumb = nil;
     @try {
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
@@ -1383,10 +2069,10 @@ static UIImage *ABVideoThumbnail(NSString *path, double *outDuration) {
 }
 
 // 视频：CaptureVideoInfo + CExtendInfoOfVideo 生成原生视频消息 → AddMsg → StartUploadVideo
-static NSString *ABPlaceVideoForWrap(id wrap, NSString *selfId, NSString *videoPath, NSData *thumbData) {
+static NSString *TweakFixPlaceVideoForWrap(id wrap, NSString *selfId, NSString *videoPath, NSData *thumbData) {
     Class wrapCls = NSClassFromString(@"CMessageWrap");
     SEL rawPathSel = NSSelectorFromString(@"GetPathOfRawVideoV2:LocalID:DocPath:");
-    unsigned int localID = ABGetUInt(wrap, @"m_uiMesLocalID");
+    unsigned int localID = TweakFixGetUInt(wrap, @"m_uiMesLocalID");
     NSString *docPath = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     if (!wrapCls || ![wrapCls respondsToSelector:rawPathSel] || localID == 0 || docPath.length == 0) {
         return nil;
@@ -1425,16 +2111,16 @@ static NSString *ABPlaceVideoForWrap(id wrap, NSString *selfId, NSString *videoP
     return videoDst;
 }
 
-static BOOL ABSendVideoAtPath(NSString *toUser, NSString *path, NSData *data) {
+static BOOL TweakFixSendVideoAtPath(NSString *toUser, NSString *path, NSData *data) {
     if (toUser.length == 0 || path.length == 0) {
-        ABNoteSend(@"视频发送中止：文件为空");
+        TweakFixNoteSend(@"视频发送中止：文件为空");
         return NO;
     }
     double duration = 0;
-    UIImage *thumb = ABVideoThumbnail(path, &duration);
+    UIImage *thumb = TweakFixVideoThumbnail(path, &duration);
     if (!thumb) {
-        ABNoteSend(@"视频缩略图生成失败，回退文件消息");
-        return ABSendFileAtPath(toUser, path);
+        TweakFixNoteSend(@"视频缩略图生成失败，回退文件消息");
+        return TweakFixSendFileAtPath(toUser, path);
     }
     NSData *thumbData = UIImageJPEGRepresentation(thumb, 0.84);
     NSMutableString *thumbPath = [path mutableCopy];
@@ -1454,19 +2140,19 @@ static BOOL ABSendVideoAtPath(NSString *toUser, NSString *path, NSData *data) {
         info = nil;
     }
     if (!info) {
-        ABNoteSend(@"CaptureVideoInfo 生成失败，回退文件消息");
-        return ABSendFileAtPath(toUser, path);
+        TweakFixNoteSend(@"CaptureVideoInfo 生成失败，回退文件消息");
+        return TweakFixSendFileAtPath(toUser, path);
     }
-    ABSetUInt(info, @"setVideo_time:", (unsigned int)(duration > 0 ? duration : 1));
-    ABSetUInt(info, @"setVideo_size:", (unsigned int)data.length);
+    TweakFixSetUInt(info, @"setVideo_time:", (unsigned int)(duration > 0 ? duration : 1));
+    TweakFixSetUInt(info, @"setVideo_size:", (unsigned int)data.length);
     if (thumbData.length > 0) {
-        ABSetUInt(info, @"setThumb_size:", (unsigned int)thumbData.length);
+        TweakFixSetUInt(info, @"setThumb_size:", (unsigned int)thumbData.length);
     }
-    ABSetUInt(info, @"setVideo_width:", (unsigned int)thumb.size.width);
-    ABSetUInt(info, @"setVideo_height:", (unsigned int)thumb.size.height);
+    TweakFixSetUInt(info, @"setVideo_width:", (unsigned int)thumb.size.width);
+    TweakFixSetUInt(info, @"setVideo_height:", (unsigned int)thumb.size.height);
 
-    NSString *selfId = ABCurrentWxid() ?: @"";
-    id msgMgr = ABService(@"CMessageMgr");
+    NSString *selfId = TweakFixCurrentWxid() ?: @"";
+    id msgMgr = TweakFixService(@"CMessageMgr");
 
     // 路线一：微信自身的建视频消息入口（内部负责建 wrap、入库与上传）
     SEL addVideoSel = NSSelectorFromString(@"AddVideoMsg:ToUsr:VideoInfo:");
@@ -1479,8 +2165,8 @@ static BOOL ABSendVideoAtPath(NSString *toUser, NSString *path, NSData *data) {
         }
     }
     if (wrap) {
-        NSString *dst = ABPlaceVideoForWrap(wrap, selfId, path, thumbData);
-        ABNoteSend(@"视频已由微信创建并落位：%@（localID=%u，%.1fs）", dst.lastPathComponent ?: @"?", ABGetUInt(wrap, @"m_uiMesLocalID"), duration);
+        NSString *dst = TweakFixPlaceVideoForWrap(wrap, selfId, path, thumbData);
+        TweakFixNoteSend(@"视频已由微信创建并落位：%@（localID=%u，%.1fs）", dst.lastPathComponent ?: @"?", TweakFixGetUInt(wrap, @"m_uiMesLocalID"), duration);
         return YES;
     }
 
@@ -1495,32 +2181,32 @@ static BOOL ABSendVideoAtPath(NSString *toUser, NSString *path, NSData *data) {
         wrap = nil;
     }
     if (!wrap) {
-        ABNoteSend(@"原生视频消息生成失败，回退文件消息");
-        return ABSendFileAtPath(toUser, path);
+        TweakFixNoteSend(@"原生视频消息生成失败，回退文件消息");
+        return TweakFixSendFileAtPath(toUser, path);
     }
     if (selfId.length > 0) {
-        ABSetObject(wrap, @"setM_nsFromUsr:", selfId);
+        TweakFixSetObject(wrap, @"setM_nsFromUsr:", selfId);
     }
-    ABSetObject(wrap, @"setM_nsToUsr:", toUser);
-    BOOL added = ABAddMessageWrapToSend(wrap, toUser);
-    NSString *videoDst = ABPlaceVideoForWrap(wrap, selfId, path, thumbData);
+    TweakFixSetObject(wrap, @"setM_nsToUsr:", toUser);
+    BOOL added = TweakFixAddMessageWrapToSend(wrap, toUser);
+    NSString *videoDst = TweakFixPlaceVideoForWrap(wrap, selfId, path, thumbData);
     if (videoDst.length > 0) {
-        ABNoteSend(@"视频已落位微信私有路径：%@（localID=%u）", videoDst.lastPathComponent, ABGetUInt(wrap, @"m_uiMesLocalID"));
+        TweakFixNoteSend(@"视频已落位微信私有路径：%@（localID=%u）", videoDst.lastPathComponent, TweakFixGetUInt(wrap, @"m_uiMesLocalID"));
     } else {
-        ABNoteSend(@"未能推导视频私有路径（localID=%u）", ABGetUInt(wrap, @"m_uiMesLocalID"));
+        TweakFixNoteSend(@"未能推导视频私有路径（localID=%u）", TweakFixGetUInt(wrap, @"m_uiMesLocalID"));
     }
     SEL uploadSel = NSSelectorFromString(@"StartUploadVideo:MsgWrap:");
     if (added && msgMgr && [msgMgr respondsToSelector:uploadSel]) {
         ((void (*)(id, SEL, id, id))objc_msgSend)(msgMgr, uploadSel, toUser, wrap);
-        ABNoteSend(@"视频已提交上传：%@（%.1fs，%lu bytes）", path.lastPathComponent, duration, (unsigned long)data.length);
+        TweakFixNoteSend(@"视频已提交上传：%@（%.1fs，%lu bytes）", path.lastPathComponent, duration, (unsigned long)data.length);
         return YES;
     }
-    ABNoteSend(@"视频上传入口不可用，回退文件消息");
-    return ABSendFileAtPath(toUser, path);
+    TweakFixNoteSend(@"视频上传入口不可用，回退文件消息");
+    return TweakFixSendFileAtPath(toUser, path);
 }
 
 // 文件/视频兜底：genFileAppMsgWithFileName（微信文件消息）
-static BOOL ABSendFileAtPath(NSString *toUser, NSString *path) {
+static BOOL TweakFixSendFileAtPath(NSString *toUser, NSString *path) {
     if (toUser.length == 0 || path.length == 0) {
         return NO;
     }
@@ -1534,48 +2220,48 @@ static BOOL ABSendFileAtPath(NSString *toUser, NSString *path) {
     if (!wrap) {
         return NO;
     }
-    NSString *selfId = ABCurrentWxid();
+    NSString *selfId = TweakFixCurrentWxid();
     if (selfId.length > 0) {
-        ABSetObject(wrap, @"setM_nsFromUsr:", selfId);
+        TweakFixSetObject(wrap, @"setM_nsFromUsr:", selfId);
     }
-    ABSetObject(wrap, @"setM_nsToUsr:", toUser);
-    BOOL ok = ABAddMessageWrapToSend(wrap, toUser);
+    TweakFixSetObject(wrap, @"setM_nsToUsr:", toUser);
+    BOOL ok = TweakFixAddMessageWrapToSend(wrap, toUser);
     if (ok) {
-        id msgMgr = ABService(@"CMessageMgr");
+        id msgMgr = TweakFixService(@"CMessageMgr");
         SEL uploadSel = NSSelectorFromString(@"StartUploadAppMsg:MsgWrap:Scene:");
         if (msgMgr && [msgMgr respondsToSelector:uploadSel]) {
             ((void (*)(id, SEL, id, id, NSInteger))objc_msgSend)(msgMgr, uploadSel, toUser, wrap, 0);
         } else {
-            ABNoteSend(@"App 消息上传入口不可用");
+            TweakFixNoteSend(@"App 消息上传入口不可用");
         }
     }
-    TFLog(@"[Forward] 发送文件 -> %@ : %@ (%@)", toUser, path.lastPathComponent, ok ? @"已提交" : @"失败");
-    ABNoteSend(@"文件消息%@：%@", ok ? @"已提交" : @"提交失败", path.lastPathComponent);
+    TweakFixLog(@"[Forward] 发送文件 -> %@ : %@ (%@)", toUser, path.lastPathComponent, ok ? @"已提交" : @"失败");
+    TweakFixNoteSend(@"文件消息%@：%@", ok ? @"已提交" : @"提交失败", path.lastPathComponent);
     return ok;
 }
 
 // 下载远端媒体到本地缓存后再发送
-static void ABDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NSString *urlString) {
+static void TweakFixDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NSString *urlString) {
     // 中文/空格路径必须先转义，否则 NSURL 解析失败会导致请求被静默丢弃
     NSString *encoded = [urlString stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
     NSURL *url = [NSURL URLWithString:encoded ?: urlString];
     if (!url) {
-        TFLog(@"[Forward] 非法媒体地址：%@", urlString);
-        ABNoteSend(@"媒体地址无法解析：%@", urlString);
+        TweakFixLog(@"[Forward] 非法媒体地址：%@", urlString);
+        TweakFixNoteSend(@"媒体地址无法解析：%@", urlString);
         return;
     }
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
                                                              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         if (data.length == 0 || error) {
-            TFLog(@"[Forward] 媒体下载失败：%@ (%@)", urlString, error.localizedDescription);
-            ABNoteSend(@"媒体下载失败：%@ (%@)", urlString, error.localizedDescription ?: @"未知错误");
+            TweakFixLog(@"[Forward] 媒体下载失败：%@ (%@)", urlString, error.localizedDescription);
+            TweakFixNoteSend(@"媒体下载失败：%@ (%@)", urlString, error.localizedDescription ?: @"未知错误");
             return;
         }
         NSString *ext = url.pathExtension.lowercaseString;
         if (ext.length == 0) {
             ext = (msgType == 43) ? @"mp4" : @"jpg";
         }
-        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/TweakfixMedia"];
+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/TweakFixMedia"];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
         NSString *name = [NSString stringWithFormat:@"%lld_%ld.%@",
                                                     (long long)[[NSDate date] timeIntervalSince1970],
@@ -1584,25 +2270,25 @@ static void ABDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NSString
         NSString *path = [dir stringByAppendingPathComponent:name];
         BOOL written = [data writeToFile:path atomically:YES];
         if (!written) {
-            TFLog(@"[Forward] 媒体写入失败：%@", path);
-            ABNoteSend(@"媒体写入失败：%@", path);
+            TweakFixLog(@"[Forward] 媒体写入失败：%@", path);
+            TweakFixNoteSend(@"媒体写入失败：%@", path);
             return;
         }
-        TFLog(@"[Forward] 媒体已缓存：%@ (%lu bytes)", path, (unsigned long)data.length);
-        ABNoteSend(@"媒体已缓存：%@（%lu bytes），准备发送", name, (unsigned long)data.length);
+        TweakFixLog(@"[Forward] 媒体已缓存：%@ (%lu bytes)", path, (unsigned long)data.length);
+        TweakFixNoteSend(@"媒体已缓存：%@（%lu bytes），准备发送", name, (unsigned long)data.length);
         dispatch_async(dispatch_get_main_queue(), ^{
             BOOL isGif = [path.pathExtension.lowercaseString isEqualToString:@"gif"];
             if (msgType == 47 || isGif) {
                 // 按后缀判断：GIF 动图走表情链路，静态图（jpg/png/webp）走图片链路
-                ABSendStickerAtPath(toUser, path, data);
+                TweakFixSendStickerAtPath(toUser, path, data);
             } else if (msgType == 3) {
-                ABSendImageAtPath(toUser, path, data);
+                TweakFixSendImageAtPath(toUser, path, data);
             } else if (msgType == 34) {
-                ABSendVoiceAtPath(toUser, path, data);
+                TweakFixSendVoiceAtPath(toUser, path, data);
             } else if (msgType == 43) {
-                ABSendVideoAtPath(toUser, path, data);
+                TweakFixSendVideoAtPath(toUser, path, data);
             } else {
-                ABSendFileAtPath(toUser, path);
+                TweakFixSendFileAtPath(toUser, path);
             }
         });
     }];
@@ -1612,8 +2298,8 @@ static void ABDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NSString
 #pragma mark - 收到消息后转发
 
 // 群消息里取真实发送人（尝试解析 msgSource 中的 fromusername）
-static NSString *ABExtractGroupSender(id wrap, NSString *fallback) {
-    NSString *source = ABGetObject(wrap, @"m_nsMsgSource");
+static NSString *TweakFixExtractGroupSender(id wrap, NSString *fallback) {
+    NSString *source = TweakFixGetObject(wrap, @"m_nsMsgSource");
     if (![source isKindOfClass:[NSString class]] || source.length == 0) {
         return fallback;
     }
@@ -1636,18 +2322,18 @@ static NSString *ABExtractGroupSender(id wrap, NSString *fallback) {
 }
 
 // 联系人 / 群聊显示名（备注 > 昵称 > 原始 ID）
-static NSString *ABDisplayNameForUsr(NSString *usr) {
+static NSString *TweakFixDisplayNameForUsr(NSString *usr) {
     if (![usr isKindOfClass:[NSString class]] || usr.length == 0) {
         return @"";
     }
     @try {
-        id mgr = ABService(@"CContactMgr");
+        id mgr = TweakFixService(@"CContactMgr");
         SEL sel = NSSelectorFromString(@"getContactByName:");
         if (mgr && [mgr respondsToSelector:sel]) {
             id contact = ((id (*)(id, SEL, id))objc_msgSend)(mgr, sel, usr);
             if (contact) {
                 for (NSString *key in @[ @"m_nsRemark", @"m_nsNickName", @"m_nsBrandName" ]) {
-                    NSString *name = ABGetObject(contact, key);
+                    NSString *name = TweakFixGetObject(contact, key);
                     if ([name isKindOfClass:[NSString class]] && name.length > 0) {
                         return name;
                     }
@@ -1658,55 +2344,1222 @@ static NSString *ABDisplayNameForUsr(NSString *usr) {
     return usr;
 }
 
-static void ABForwardPostJSON(NSDictionary *payload) {
+#pragma mark - Spotlight 联系人索引
+
+static NSString *const kTFSpotlightIdentifierPrefix = @"com.oaife.tweakfix.contact.";
+static NSString *const kTFSpotlightIdentifierDomain = @"com.oaife.tweakfix.contacts";
+static NSString *const kTFSpotlightPrefsSuite = @"com.oaife.tweakfix.spotlight";
+static NSString *const kTFSpotlightPrefIDs = @"indexedWxids";
+static NSString *const kTFSpotlightPrefFingerprints = @"fingerprints";
+static NSString *const kTFSpotlightPrefLastTime = @"lastIndexTime";
+static NSString *const kTFSpotlightActionVoiceCall = @"com.oaife.tweakfix.spotlight.action.voice";
+static NSString *const kTFSpotlightInfoActionKey = @"CSSearchableItemActionKey";
+static NSString *const kTFSpotlightTestIdentifierA = @"com.oaife.tweakfix.test.a";
+static NSString *const kTFSpotlightTestIdentifierB = @"com.oaife.tweakfix.test.b";
+static NSString *const kTFSpotlightTestIdentifierC = @"com.oaife.tweakfix.test.c";
+static const NSInteger kTFSpotlightIndexSchemaVersion = 7;
+static const NSUInteger kTFSpotlightBatchSize = 1;
+static const CGFloat kTFSpotlightThumbSide = 60.0;
+static const NSUInteger kTFSpotlightThumbLimit = 48 * 1024;
+static const uint64_t kTFSpotlightBatchTimeoutSec = 30;
+static NSUInteger kTFSpotlightThumbFailureLogged = 0;
+
+// Spotlight 自定义 action 需要在宿主 Info.plist 中声明显示名，否则系统不会渲染按钮。
+static NSDictionary *TFSpotlightInfoActionNames(void) {
+    static NSDictionary *actions = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        actions = @{
+            kTFSpotlightActionVoiceCall: @"语音",
+        };
+    });
+    return actions;
+}
+
+static BOOL TweakFixSpotlightIsIOS27OrLater(void) {
+    NSOperatingSystemVersion version = [NSProcessInfo processInfo].operatingSystemVersion;
+    return version.majorVersion >= 27;
+}
+
+static NSString *TweakFixSpotlightContentType(void) {
+    if (TweakFixSpotlightIsIOS27OrLater()) {
+        // iOS27 诊断分支：先用最通用的 content 类型排除 contact UTI 兼容问题。
+        return @"public.content";
+    }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 140000
+    if (@available(iOS 14.0, *)) {
+        if (UTTypeContact.identifier.length > 0) return UTTypeContact.identifier;
+    }
+#endif
+    return @"public.contact";
+}
+
+// Core Spotlight 的动作按钮显示名由系统从宿主 App 的磁盘 Info.plist 读取。
+// 只 hook NSBundle 的内存返回值不够，这里在微信启动时把动作声明补进 Info.plist。
+static void TweakFixEnsureSpotlightInfoPlistActions(void) {
+    @try {
+        NSBundle *bundle = [NSBundle mainBundle];
+        NSString *path = [bundle pathForResource:@"Info" ofType:@"plist"];
+        if (path.length == 0) {
+            TweakFixLog(@"[Spotlight] 未找到微信 Info.plist 路径");
+            return;
+        }
+        NSMutableDictionary *info = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSDictionary *actions = TFSpotlightInfoActionNames();
+        NSDictionary *existing = info[kTFSpotlightInfoActionKey];
+        NSMutableDictionary *merged = [existing isKindOfClass:[NSDictionary class]] ? [existing mutableCopy] : [NSMutableDictionary dictionary];
+        BOOL changed = NO;
+        for (NSString *key in actions) {
+            if (![merged[key] isEqual:actions[key]]) {
+                merged[key] = actions[key];
+                changed = YES;
+            }
+        }
+        if (!changed && [existing isKindOfClass:[NSDictionary class]] && existing.count == merged.count) {
+            TweakFixLog(@"[Spotlight] Info.plist 已声明语音 action：%@", path);
+            return;
+        }
+        info[kTFSpotlightInfoActionKey] = [merged copy];
+        NSError *error = nil;
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:info
+                                                                 format:NSPropertyListBinaryFormat_v1_0
+                                                                options:0
+                                                                  error:&error];
+        if (!data) {
+            TweakFixLog(@"[Spotlight] Info.plist 序列化失败：%@", error.localizedDescription);
+            return;
+        }
+        BOOL wrote = [data writeToFile:path options:NSDataWritingAtomic error:&error];
+        TweakFixLog(@"[Spotlight] Info.plist 写入语音 action：%@ error=%@", wrote ? @"成功" : @"失败",
+                    error ? error.localizedDescription : @"无");
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Spotlight] Info.plist 写入异常：name=%@ reason=%@", exception.name, exception.reason);
+    }
+}
+
+static id TweakFixSchemeService(NSString *className);
+
+static BOOL TweakFixSpotlightSelectorReturnsObject(id object, NSString *selectorName) {
+    if (!object || selectorName.length == 0) return NO;
+    SEL sel = NSSelectorFromString(selectorName);
+    if (!sel || ![object respondsToSelector:sel]) return NO;
+    Method method = class_getInstanceMethod([object class], sel);
+    if (!method) return NO;
+    const char *type = method_getTypeEncoding(method);
+    if (!type || type[0] != '@') return NO;
+    return YES;
+}
+
+static id TweakFixSpotlightObjectValue(id object, NSString *selectorName) {
+    if (!TweakFixSpotlightSelectorReturnsObject(object, selectorName)) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(object, NSSelectorFromString(selectorName));
+}
+
+static UIImage *TweakFixSpotlightImageFromValue(id value) {
+    if ([value isKindOfClass:[UIImage class]]) return (UIImage *)value;
+    if (![value isKindOfClass:[NSString class]] || ((NSString *)value).length == 0) return nil;
+    NSString *text = (NSString *)value;
+    if ([text hasPrefix:@"file://"]) {
+        NSURL *url = [NSURL URLWithString:text];
+        text = url.isFileURL ? url.path : @"";
+    }
+    if (text.length == 0 || [text hasPrefix:@"http://"] || [text hasPrefix:@"https://"]) return nil;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:text]) return nil;
+    return [UIImage imageWithContentsOfFile:text];
+}
+
+static NSData *TweakFixSpotlightThumbnailData(UIImage *image) {
+    if (![image isKindOfClass:[UIImage class]]) return nil;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(kTFSpotlightThumbSide, kTFSpotlightThumbSide), NO, 1.0);
+    [image drawInRect:CGRectMake(0, 0, kTFSpotlightThumbSide, kTFSpotlightThumbSide)];
+    UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    NSData *png = scaled ? UIImagePNGRepresentation(scaled) : nil;
+    if (!png || png.length == 0 || png.length > kTFSpotlightThumbLimit) return nil;
+    return png;
+}
+
+static NSString *TweakFixSpotlightAvatarValueName(id object, NSArray<NSString *> *candidates) {
+    for (NSString *name in candidates) {
+        if (TweakFixSpotlightSelectorReturnsObject(object, name)) return name;
+    }
+    return nil;
+}
+
+static void TweakFixSpotlightLogAvatarMethods(id object, NSString *label) {
+    if (!object) return;
+    Class cls = [object class];
+    if (!cls) return;
+
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (Class c = cls; c && c != [NSObject class]; c = class_getSuperclass(c)) {
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(c, &count);
+        for (unsigned int i = 0; i < count; i++) {
+            NSString *name = NSStringFromSelector(method_getName(methods[i]));
+            NSString *lower = name.lowercaseString;
+            if ([lower containsString:@"head"] || [lower containsString:@"avatar"] ||
+                [lower containsString:@"image"] || [lower containsString:@"icon"] ||
+                [lower containsString:@"portrait"] || [lower containsString:@"thumb"] ||
+                [lower containsString:@"img"]) {
+                if (![names containsObject:name]) [names addObject:name];
+            }
+        }
+        free(methods);
+    }
+    TweakFixLog(@"[Spotlight] 头像方法候选 %@(%@)：%@", label, NSStringFromClass(cls),
+                names.count ? [names componentsJoinedByString:@", "] : @"无");
+}
+
+@interface TweakFixSpotlightIndexer : NSObject
++ (instancetype)sharedIndexer;
+- (BOOL)isEnabled;
+- (void)applyEnabledState:(BOOL)enabled;
+- (void)applyEnabledState:(BOOL)enabled rebuildIfNeeded:(BOOL)rebuildIfNeeded;
+- (void)refreshIfNeeded;
+- (void)rebuildWithCompletion:(void (^)(NSError *error, NSUInteger indexedCount))completion;
+- (void)syncWithCompletion:(void (^)(NSError *error))completion;
+- (void)removeWxids:(NSArray<NSString *> *)wxids completion:(void (^)(NSError *error))completion;
+- (void)purgeAllWithCompletion:(void (^)(NSError *error))completion;
+- (NSError *)tfPurgeAllOnCurrentQueue;
+- (NSString *)wxidFromUniqueIdentifier:(NSString *)identifier;
+@end
+
+@implementation TweakFixSpotlightIndexer {
+    dispatch_queue_t _queue;
+    NSInteger _generation;
+    NSUserDefaults *_prefs;
+}
+
++ (instancetype)sharedIndexer {
+    static TweakFixSpotlightIndexer *indexer;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        indexer = [[TweakFixSpotlightIndexer alloc] init];
+    });
+    return indexer;
+}
+
+- (instancetype)init {
+    if (self = [super init]) {
+        _queue = dispatch_queue_create("com.oaife.tweakfix.spotlight.index", DISPATCH_QUEUE_SERIAL);
+        _prefs = [[NSUserDefaults alloc] initWithSuiteName:kTFSpotlightPrefsSuite] ?: [NSUserDefaults standardUserDefaults];
+    }
+    return self;
+}
+
+- (BOOL)isEnabled {
+    return SpotlightContactsEnabled();
+}
+
+- (NSInteger)nextGeneration {
+    @synchronized (self) {
+        return ++_generation;
+    }
+}
+
+- (void)applyEnabledState:(BOOL)enabled {
+    [self applyEnabledState:enabled rebuildIfNeeded:SpotlightSelfHealEnabled()];
+}
+
+- (void)applyEnabledState:(BOOL)enabled rebuildIfNeeded:(BOOL)rebuildIfNeeded {
+    TweakFixLog(@"[Spotlight] 状态触发 applyEnabledState：%@，重建=%@（generation 递增前=%ld）",
+                enabled ? @"开启" : @"关闭", rebuildIfNeeded ? @"是" : @"否", (long)_generation);
+    NSInteger generation = [self nextGeneration];
+    dispatch_async(_queue, ^{
+        if (generation != self->_generation) {
+            TweakFixLog(@"[Spotlight] 任务已过期，忽略开关操作：gen=%ld current=%ld",
+                        (long)generation, (long)self->_generation);
+            return;
+        }
+        if (enabled) {
+            if (rebuildIfNeeded) {
+                [self rebuildWithCompletion:^(NSError *error, NSUInteger indexedCount) {
+                    TweakFixLog(@"[Spotlight] 重建索引完成：%lu 个联系人%@", (unsigned long)indexedCount,
+                                error ? [NSString stringWithFormat:@"（%@）", error.localizedDescription] : @"");
+                }];
+            } else {
+                TweakFixLog(@"[Spotlight] 自愈关闭，重新开启 Spotlight 时不重建索引（保留现有数据）");
+            }
+        } else {
+            [self purgeAllWithCompletion:^(NSError *error) {
+                TweakFixLog(@"[Spotlight] 关闭并清理索引%@%@", error ? @"失败：" : @"完成", error ? error.localizedDescription : @"");
+            }];
+        }
+    });
+}
+
+- (void)refreshIfNeeded {
+    if (!self.isEnabled) {
+        TweakFixLog(@"[Spotlight] refreshIfNeeded 跳过：开关关闭");
+        return;
+    }
+    if (!SpotlightSelfHealEnabled()) {
+        TweakFixLog(@"[Spotlight] 自愈关闭，跳过自动刷新/重建");
+        return;
+    }
+    NSInteger generation = [self nextGeneration];
+    TweakFixLog(@"[Spotlight] refreshIfNeeded 开始：gen=%ld", (long)generation);
+
+    dispatch_async(_queue, ^{
+        if (generation != self->_generation) {
+            TweakFixLog(@"[Spotlight] refreshIfNeeded 任务过期：gen=%ld current=%ld",
+                        (long)generation, (long)self->_generation);
+            return;
+        }
+        [[CSSearchableIndex defaultSearchableIndex] fetchLastClientStateWithCompletionHandler:^(NSData *state, NSError *error) {
+            BOOL needFullRebuild = YES;
+            TweakFixLog(@"[Spotlight] 读取 clientState：长度=%lu error=%@",
+                        (unsigned long)state.length, error ? error.localizedDescription : @"无");
+            if (!error && state.length) {
+                NSDictionary *meta = [NSJSONSerialization JSONObjectWithData:state options:0 error:NULL];
+                NSInteger schema = [meta[@"v"] integerValue];
+                NSUInteger countAtWrite = [meta[@"n"] unsignedIntegerValue];
+                NSUInteger countNow = [[self->_prefs arrayForKey:kTFSpotlightPrefIDs] count];
+                TweakFixLog(@"[Spotlight] clientState 解析：v=%ld 写入数=%lu 本地快照=%lu",
+                            (long)schema, (unsigned long)countAtWrite, (unsigned long)countNow);
+                if (schema == kTFSpotlightIndexSchemaVersion && countAtWrite == countNow && countNow > 0) {
+                    needFullRebuild = NO;
+                }
+            }
+            dispatch_async(self->_queue, ^{
+                if (generation != self->_generation) {
+                    TweakFixLog(@"[Spotlight] clientState 回包后任务过期：gen=%ld current=%ld",
+                                (long)generation, (long)self->_generation);
+                    return;
+                }
+                if (!self.isEnabled) {
+                    TweakFixLog(@"[Spotlight] clientState 回包后开关已关闭，跳过");
+                    return;
+                }
+                TweakFixLog(@"[Spotlight] 自愈判定：%@", needFullRebuild ? @"全量重建" : @"增量同步");
+                if (needFullRebuild) {
+                    [self rebuildWithCompletion:^(NSError *indexError, NSUInteger indexedCount) {
+                        TweakFixLog(@"[Spotlight] 自愈重建完成：%lu 个联系人%@", (unsigned long)indexedCount,
+                                    indexError ? [NSString stringWithFormat:@"（%@）", indexError.localizedDescription] : @"");
+                    }];
+                } else {
+                    [self syncWithCompletion:^(NSError *indexError) {
+                        if (indexError) TweakFixLog(@"[Spotlight] 增量同步失败：%@", indexError.localizedDescription);
+                    }];
+                }
+            });
+        }];
+    });
+}
+
+- (void)rebuildWithCompletion:(void (^)(NSError *, NSUInteger))completion {
+    kTFSpotlightThumbFailureLogged = 0;
+    dispatch_async(_queue, ^{
+        TweakFixLog(@"[Spotlight] rebuild 开始");
+        NSOperatingSystemVersion osv = [NSProcessInfo processInfo].operatingSystemVersion;
+        TweakFixLog(@"[Spotlight] 系统版本：%ld.%ld.%ld（%@）", (long)osv.majorVersion, (long)osv.minorVersion,
+                    (long)osv.patchVersion, [NSProcessInfo processInfo].operatingSystemVersionString);
+        BOOL ios27Diagnostic = TweakFixSpotlightIsIOS27OrLater();
+        if (ios27Diagnostic) {
+            TweakFixLog(@"[Spotlight] iOS27 降级索引分支：contentType=public.content action=关闭 thumbnail=关闭 domain=无");
+        }
+        NSMutableArray<NSString *> *oldIndexedWxids = [[_prefs arrayForKey:kTFSpotlightPrefIDs] mutableCopy] ?: [NSMutableArray array];
+        if (oldIndexedWxids.count) {
+            TweakFixLog(@"[Spotlight] rebuild 前清理旧索引快照：%lu 个", (unsigned long)oldIndexedWxids.count);
+            [self tfPurgeAllOnCurrentQueue];
+        }
+        NSArray<NSDictionary *> *rows = [self contactRows];
+        TweakFixLog(@"[Spotlight] 联系人读取结果：原始过滤后=%lu", (unsigned long)rows.count);
+        TweakFixLog(@"[Spotlight] 准备获取 defaultSearchableIndex");
+        CSSearchableIndex *index = [CSSearchableIndex defaultSearchableIndex];
+        TweakFixLog(@"[Spotlight] defaultSearchableIndex=%@", index ? @"有" : @"空");
+        if (index) {
+            TweakFixLog(@"[Spotlight] defaultSearchableIndex class=%@ desc=%@ name=%@",
+                        NSStringFromClass([index class]), index.description,
+                        [index respondsToSelector:NSSelectorFromString(@"name")] ? [index performSelector:NSSelectorFromString(@"name")] : @"未知");
+            BOOL canFetch = [index respondsToSelector:@selector(fetchLastClientStateWithCompletionHandler:)];
+            TweakFixLog(@"[Spotlight] fetchLastClientState 支持=%@", canFetch ? @"是" : @"否");
+        }
+        if (rows.count == 0) {
+            if (ios27Diagnostic && index) {
+                [self tfWriteIOS27DiagnosticTestItemsWithIndex:index];
+            }
+            TweakFixLog(@"[Spotlight] 没有可索引联系人，清理本域索引");
+            NSError *purgeError = [self tfPurgeAllOnCurrentQueue];
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(purgeError, 0); });
+            return;
+        }
+
+        if (ios27Diagnostic && index) {
+            [self tfWriteIOS27DiagnosticTestItemsWithIndex:index];
+        }
+
+        __block NSError *indexError = nil;
+        __block NSUInteger submitted = 0;
+        NSUInteger total = rows.count;
+        @try {
+            TweakFixLog(@"[Spotlight] 跳过 beginIndexBatch：CSSearchableIndexShared 不支持批量");
+
+            for (NSUInteger offset = 0; offset < total; offset += kTFSpotlightBatchSize) {
+                if (indexError) break;
+                NSUInteger length = MIN(kTFSpotlightBatchSize, total - offset);
+                NSMutableArray<CSSearchableItem *> *items = [NSMutableArray arrayWithCapacity:length];
+                for (NSUInteger i = offset; i < offset + length; i++) {
+                    NSDictionary *row = rows[i];
+                    NSString *rowWxid = [row isKindOfClass:[NSDictionary class]] ? row[@"wxid"] : nil;
+                    TweakFixLog(@"[Spotlight] itemForRow 开始 idx=%lu wxid=%@", (unsigned long)i,
+                                [rowWxid isKindOfClass:[NSString class]] ? rowWxid : @"非法");
+                    CSSearchableItem *item = [self itemForRow:row];
+                    TweakFixLog(@"[Spotlight] itemForRow 完成 idx=%lu result=%@", (unsigned long)i, item ? @"有" : @"空");
+                    if (item) [items addObject:item];
+                }
+                if (items.count == 0) continue;
+
+                TweakFixLog(@"[Spotlight] indexSearchableItems 调用前 offset=%lu count=%lu",
+                            (unsigned long)offset, (unsigned long)items.count);
+                dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+                [index indexSearchableItems:items completionHandler:^(NSError *error) {
+                    if (error) indexError = error;
+                    submitted += items.count;
+                    TweakFixLog(@"[Spotlight] 批次完成：count=%lu 累计=%lu error=%@",
+                                (unsigned long)items.count, (unsigned long)submitted,
+                                error ? error.localizedDescription : @"无");
+                    dispatch_semaphore_signal(semaphore);
+                }];
+                TweakFixLog(@"[Spotlight] indexSearchableItems 调用后 offset=%lu", (unsigned long)offset);
+                dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTFSpotlightBatchTimeoutSec * NSEC_PER_SEC)));
+            }
+        } @catch (NSException *exception) {
+            TweakFixLog(@"[Spotlight] 索引异常：name=%@ reason=%@ userInfo=%@",
+                        exception.name, exception.reason, exception.userInfo);
+            if (!indexError) {
+                indexError = [NSError errorWithDomain:@"TweakFixSpotlight" code:-1
+                                            userInfo:@{NSLocalizedDescriptionKey: exception.reason ?: @"索引异常"}];
+            }
+        }
+
+        NSData *state = [NSJSONSerialization dataWithJSONObject:@{@"v": @(kTFSpotlightIndexSchemaVersion), @"n": @(submitted)}
+                                                        options:0 error:NULL];
+        TweakFixLog(@"[Spotlight] 索引完成：提交数=%lu state=%@", (unsigned long)submitted,
+                    state ? [[NSString alloc] initWithData:state encoding:NSUTF8StringEncoding] ?: @"无效" : @"无效");
+        NSError *finalError = indexError;
+        SEL storeStateSel = NSSelectorFromString(@"storeClientState:completionHandler:");
+        if (!finalError && state && [index respondsToSelector:storeStateSel]) {
+            dispatch_semaphore_t stateSem = dispatch_semaphore_create(0);
+            __block NSError *stateError = nil;
+            void (^stateCompletion)(NSError *) = ^(NSError *error) {
+                stateError = error;
+                TweakFixLog(@"[Spotlight] clientState 写入完成：error=%@",
+                            error ? error.localizedDescription : @"无");
+                dispatch_semaphore_signal(stateSem);
+            };
+            ((void (*)(id, SEL, id, void (^)(NSError *)))objc_msgSend)(index, storeStateSel, state, stateCompletion);
+            dispatch_semaphore_wait(stateSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+            if (stateError) finalError = stateError;
+        } else if (!finalError && state) {
+            TweakFixLog(@"[Spotlight] 当前系统不支持 storeClientState，跳过写入");
+        }
+        if (!finalError) [self persistSnapshot:rows];
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(finalError, submitted); });
+    });
+}
+
+- (void)tfWriteIOS27DiagnosticTestItemsWithIndex:(CSSearchableIndex *)index {
+    TweakFixLog(@"[Spotlight] iOS27 A/B/C 测试项写入开始");
+    NSMutableArray<CSSearchableItem *> *testItems = [NSMutableArray arrayWithCapacity:3];
+    NSArray<NSString *> *testIDs = @[kTFSpotlightTestIdentifierA,
+                                     kTFSpotlightTestIdentifierB,
+                                     kTFSpotlightTestIdentifierC];
+    NSArray<NSString *> *testTitles = @[@"TweakFix搜索测试A",
+                                        @"TweakFix搜索测试B",
+                                        @"TweakFix搜索测试C"];
+    for (NSUInteger i = 0; i < testIDs.count; i++) {
+        NSString *itemContentType = (i == 0) ? @"public.content" : @"public.contact";
+        CSSearchableItemAttributeSet *testAttributes =
+            [[CSSearchableItemAttributeSet alloc] initWithItemContentType:itemContentType];
+        testAttributes.title = testTitles[i];
+        testAttributes.keywords = @[@"TweakFix", @"TweakFix搜索测试", testTitles[i]];
+        testAttributes.contentDescription = @"TweakFix iOS27 Spotlight 诊断项";
+
+        // C 项保持和旧版本联系人 item 一样的完整配置：domain + 语音 action + 缩略图。
+        NSString *testActionState = @"无";
+        if (i == 2) {
+            if (@available(iOS 15.0, *)) {
+                testAttributes.actionIdentifiers = @[kTFSpotlightActionVoiceCall];
+                testActionState = @"有";
+            }
+            UIGraphicsBeginImageContextWithOptions(CGSizeMake(kTFSpotlightThumbSide, kTFSpotlightThumbSide), NO, 1.0);
+            [[UIColor colorWithRed:0.10 green:0.45 blue:0.95 alpha:1.0] setFill];
+            UIRectFill(CGRectMake(0, 0, kTFSpotlightThumbSide, kTFSpotlightThumbSide));
+            [[UIColor whiteColor] setFill];
+            UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(14, 14, 32, 32)];
+            [path fill];
+            UIImage *testImage = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+            NSData *testThumb = TweakFixSpotlightThumbnailData(testImage);
+            if (testThumb) testAttributes.thumbnailData = testThumb;
+            TweakFixLog(@"[Spotlight] iOS27 A/B/C 测试项 C：domain=%@ action=%@ thumbnail=%lu",
+                        kTFSpotlightIdentifierDomain,
+                        testActionState,
+                        (unsigned long)testThumb.length);
+        }
+
+        NSString *testDomain = (i == 2) ? kTFSpotlightIdentifierDomain : nil;
+        CSSearchableItem *testItem = [[CSSearchableItem alloc] initWithUniqueIdentifier:testIDs[i]
+                                                                       domainIdentifier:testDomain
+                                                                           attributeSet:testAttributes];
+        if (testItem) [testItems addObject:testItem];
+    }
+    if (testItems.count) {
+        dispatch_semaphore_t testSem = dispatch_semaphore_create(0);
+        [index indexSearchableItems:testItems completionHandler:^(NSError *error) {
+            TweakFixLog(@"[Spotlight] iOS27 A/B/C 测试项提交 error=%@",
+                        error ? error.localizedDescription : @"无");
+            dispatch_semaphore_signal(testSem);
+        }];
+        dispatch_semaphore_wait(testSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTFSpotlightBatchTimeoutSec * NSEC_PER_SEC)));
+    }
+}
+
+- (void)syncWithCompletion:(void (^)(NSError *))completion {
+    dispatch_async(_queue, ^{
+        if (!self.isEnabled) {
+            TweakFixLog(@"[Spotlight] sync 跳过：开关关闭");
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+            return;
+        }
+
+        NSArray<NSDictionary *> *rows = [self contactRows];
+        TweakFixLog(@"[Spotlight] 增量同步联系人=%lu", (unsigned long)rows.count);
+        NSDictionary *oldFingerprints = [_prefs dictionaryForKey:kTFSpotlightPrefFingerprints] ?: @{};
+        NSSet *oldIDs = [NSSet setWithArray:[_prefs arrayForKey:kTFSpotlightPrefIDs] ?: @[]];
+        NSMutableArray<CSSearchableItem *> *changedItems = [NSMutableArray array];
+        NSMutableArray<NSString *> *currentIDs = [NSMutableArray arrayWithCapacity:rows.count];
+
+        for (NSDictionary *row in rows) {
+            NSString *wxid = row[@"wxid"];
+            if (![wxid isKindOfClass:[NSString class]] || wxid.length == 0) continue;
+            [currentIDs addObject:wxid];
+            if (![oldFingerprints[wxid] isEqual:row[@"fp"]]) {
+                CSSearchableItem *item = [self itemForRow:row];
+                if (item) [changedItems addObject:item];
+            }
+        }
+
+        NSMutableSet *currentSet = [NSMutableSet setWithArray:currentIDs];
+        NSMutableArray<NSString *> *removedWxids = [NSMutableArray array];
+        for (NSString *wxid in oldIDs) {
+            if (![currentSet containsObject:wxid]) [removedWxids addObject:wxid];
+        }
+
+        CSSearchableIndex *index = [CSSearchableIndex defaultSearchableIndex];
+        dispatch_group_t group = dispatch_group_create();
+        __block NSError *firstError = nil;
+
+        if (changedItems.count) {
+            TweakFixLog(@"[Spotlight] 增量提交新增/变更=%lu", (unsigned long)changedItems.count);
+            dispatch_group_enter(group);
+            [index indexSearchableItems:changedItems completionHandler:^(NSError *error) {
+                if (error && !firstError) firstError = error;
+                dispatch_group_leave(group);
+            }];
+        }
+        if (removedWxids.count) {
+            TweakFixLog(@"[Spotlight] 增量删除=%lu", (unsigned long)removedWxids.count);
+            dispatch_group_enter(group);
+            [index deleteSearchableItemsWithIdentifiers:[self prefixedIdentifiersForWxids:removedWxids]
+                                     completionHandler:^(NSError *error) {
+                if (error && !firstError) firstError = error;
+                dispatch_group_leave(group);
+            }];
+        }
+
+        dispatch_group_notify(group, _queue, ^{
+            TweakFixLog(@"[Spotlight] 增量同步完成：error=%@", firstError ? firstError.localizedDescription : @"无");
+            if (!firstError) {
+                NSMutableDictionary *fingerprints = [NSMutableDictionary dictionary];
+                for (NSDictionary *row in rows) {
+                    NSString *wxid = row[@"wxid"];
+                    if ([wxid isKindOfClass:[NSString class]] && wxid.length) fingerprints[wxid] = row[@"fp"];
+                }
+                [_prefs setObject:currentIDs forKey:kTFSpotlightPrefIDs];
+                [_prefs setObject:fingerprints forKey:kTFSpotlightPrefFingerprints];
+                [_prefs setObject:[NSDate date] forKey:kTFSpotlightPrefLastTime];
+                [_prefs synchronize];
+            }
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(firstError); });
+        });
+    });
+}
+
+- (void)removeWxids:(NSArray<NSString *> *)wxids completion:(void (^)(NSError *))completion {
+    if (wxids.count == 0) {
+        if (completion) completion(nil);
+        return;
+    }
+    dispatch_async(_queue, ^{
+        [[CSSearchableIndex defaultSearchableIndex]
+            deleteSearchableItemsWithIdentifiers:[self prefixedIdentifiersForWxids:wxids]
+                               completionHandler:^(NSError *error) {
+            if (!error) {
+                NSMutableArray *left = [[_prefs arrayForKey:kTFSpotlightPrefIDs] mutableCopy] ?: [NSMutableArray array];
+                [left removeObjectsInArray:wxids];
+                NSMutableDictionary *fingerprints = [[_prefs dictionaryForKey:kTFSpotlightPrefFingerprints] mutableCopy] ?: [NSMutableDictionary dictionary];
+                for (NSString *wxid in wxids) [fingerprints removeObjectForKey:wxid];
+                [_prefs setObject:left forKey:kTFSpotlightPrefIDs];
+                [_prefs setObject:fingerprints forKey:kTFSpotlightPrefFingerprints];
+                [_prefs synchronize];
+            }
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(error); });
+        }];
+    });
+}
+
+static NSArray<NSString *> *TFSpotlightAllKnownIdentifiers(NSUserDefaults *prefs) {
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray arrayWithArray:@[
+        kTFSpotlightTestIdentifierA,
+        kTFSpotlightTestIdentifierB,
+        kTFSpotlightTestIdentifierC,
+    ]];
+    NSArray<NSString *> *wxids = [prefs arrayForKey:kTFSpotlightPrefIDs] ?: @[];
+    for (NSString *wxid in wxids) {
+        if ([wxid isKindOfClass:[NSString class]] && wxid.length) {
+            [identifiers addObject:[kTFSpotlightIdentifierPrefix stringByAppendingString:wxid]];
+        }
+    }
+    return identifiers;
+}
+
+- (NSError *)tfPurgeAllOnCurrentQueue {
+    __block NSError *purgeError = nil;
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    CSSearchableIndex *index = [CSSearchableIndex defaultSearchableIndex];
+    NSArray<NSString *> *knownIdentifiers = TFSpotlightAllKnownIdentifiers(_prefs);
+    TweakFixLog(@"[Spotlight] tfPurgeAllOnCurrentQueue 开始：domain=%@ identifiers=%lu",
+                kTFSpotlightIdentifierDomain, (unsigned long)knownIdentifiers.count);
+    [index deleteSearchableItemsWithDomainIdentifiers:@[kTFSpotlightIdentifierDomain]
+                                    completionHandler:^(NSError *error) {
+        if (error) purgeError = error;
+        if (knownIdentifiers.count) {
+            [index deleteSearchableItemsWithIdentifiers:knownIdentifiers
+                                      completionHandler:^(NSError *identifierError) {
+                if (identifierError && !purgeError) purgeError = identifierError;
+                TweakFixLog(@"[Spotlight] tfPurgeAllOnCurrentQueue 完成：domainError=%@ identifierError=%@",
+                            error ? error.localizedDescription : @"无",
+                            identifierError ? identifierError.localizedDescription : @"无");
+                dispatch_semaphore_signal(semaphore);
+            }];
+        } else {
+            TweakFixLog(@"[Spotlight] tfPurgeAllOnCurrentQueue 完成：domainError=%@ identifierError=无",
+                        error ? error.localizedDescription : @"无");
+            dispatch_semaphore_signal(semaphore);
+        }
+    }];
+    dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+    if (!purgeError) {
+        [_prefs removeObjectForKey:kTFSpotlightPrefIDs];
+        [_prefs removeObjectForKey:kTFSpotlightPrefFingerprints];
+        [_prefs removeObjectForKey:kTFSpotlightPrefLastTime];
+        [_prefs synchronize];
+    }
+    return purgeError;
+}
+
+- (void)purgeAllWithCompletion:(void (^)(NSError *))completion {
+    TweakFixLog(@"[Spotlight] purgeAll 开始：domain=%@", kTFSpotlightIdentifierDomain);
+    void (^work)(void) = ^{
+        CSSearchableIndex *index = [CSSearchableIndex defaultSearchableIndex];
+        NSArray<NSString *> *knownIdentifiers = TFSpotlightAllKnownIdentifiers(_prefs);
+        [index deleteSearchableItemsWithDomainIdentifiers:@[kTFSpotlightIdentifierDomain]
+                                        completionHandler:^(NSError *domainError) {
+            if (knownIdentifiers.count) {
+                [index deleteSearchableItemsWithIdentifiers:knownIdentifiers
+                                          completionHandler:^(NSError *identifierError) {
+                    if (!domainError) {
+                        [_prefs removeObjectForKey:kTFSpotlightPrefIDs];
+                        [_prefs removeObjectForKey:kTFSpotlightPrefFingerprints];
+                        [_prefs removeObjectForKey:kTFSpotlightPrefLastTime];
+                        [_prefs synchronize];
+                    }
+                    NSError *finalError = domainError ?: identifierError;
+                    TweakFixLog(@"[Spotlight] purgeAll 完成：domainError=%@ identifierError=%@",
+                                domainError ? domainError.localizedDescription : @"无",
+                                identifierError ? identifierError.localizedDescription : @"无");
+                    if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(finalError); });
+                }];
+            } else {
+                if (!domainError) {
+                    [_prefs removeObjectForKey:kTFSpotlightPrefIDs];
+                    [_prefs removeObjectForKey:kTFSpotlightPrefFingerprints];
+                    [_prefs removeObjectForKey:kTFSpotlightPrefLastTime];
+                    [_prefs synchronize];
+                }
+                TweakFixLog(@"[Spotlight] purgeAll 完成：domainError=%@ identifierError=无",
+                            domainError ? domainError.localizedDescription : @"无");
+                if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(domainError); });
+            }
+        }];
+    };
+    dispatch_async(_queue, work);
+}
+
+- (NSArray<NSDictionary *> *)contactRows {
+    id contactManager = TweakFixService(@"CContactMgr");
+    if (!contactManager) {
+        contactManager = TweakFixSchemeService(@"CContactMgr");
+    }
+    TweakFixLog(@"[Spotlight] contactRows CContactMgr：%@（%@）",
+                contactManager ? @"有" : @"空",
+                contactManager ? NSStringFromClass([contactManager class]) : @"nil");
+    if (!contactManager) {
+        TweakFixLog(@"[Spotlight] 联系人读取失败：TweakFixService/TweakFixSchemeService 都拿不到 CContactMgr");
+        return @[];
+    }
+
+    NSMutableArray *list = [NSMutableArray array];
+    NSString *listSource = @"";
+    SEL listSel = NSSelectorFromString(@"getContactList:contactType:");
+    if ([contactManager respondsToSelector:listSel]) {
+        // 和独立实现一致：微信真实调用是 [[CContactMgr contactMgr] getContactList:1 contactType:0]。
+        id result = ((id (*)(id, SEL, int, int))objc_msgSend)(contactManager, listSel, 1, 0);
+        if ([result isKindOfClass:[NSArray class]]) {
+            list = [(NSArray *)result mutableCopy];
+            listSource = @"getContactList:1 contactType:0";
+        } else {
+            TweakFixLog(@"[Spotlight] getContactList 返回不是 NSArray：%@", result ? NSStringFromClass([result class]) : @"nil");
+        }
+    } else {
+        TweakFixLog(@"[Spotlight] CContactMgr 无 getContactList:contactType:，使用通讯录兜底");
+    }
+
+    // 和白名单页一致：getAllContactUserName / FromCache + getContactByName:
+    SEL byNameSel = NSSelectorFromString(@"getContactByName:");
+    if (list.count == 0 && [contactManager respondsToSelector:byNameSel]) {
+        NSMutableSet<NSString *> *userNames = [NSMutableSet set];
+        for (NSString *selName in @[ @"getAllContactUserName", @"getAllContactUserNameFromCache" ]) {
+            SEL sel = NSSelectorFromString(selName);
+            if (![contactManager respondsToSelector:sel]) continue;
+            id result = ((id (*)(id, SEL))objc_msgSend)(contactManager, sel);
+            if (![result isKindOfClass:[NSArray class]]) continue;
+
+            NSUInteger before = userNames.count;
+            for (id item in (NSArray *)result) {
+                if (![item isKindOfClass:[NSString class]]) continue;
+                NSString *userName = (NSString *)item;
+                if (userName.length == 0 || [userName hasSuffix:@"@chatroom"]) continue;
+                [userNames addObject:userName];
+            }
+            TweakFixLog(@"[Spotlight] %@ 返回 %lu 个，新增 %lu 个", selName,
+                        (unsigned long)((NSArray *)result).count,
+                        (unsigned long)(userNames.count - before));
+        }
+
+        for (NSString *userName in userNames) {
+            id contact = ((id (*)(id, SEL, id))objc_msgSend)(contactManager, byNameSel, userName);
+            if (contact) [list addObject:contact];
+        }
+        if (list.count > 0) {
+            listSource = @"getAllContactUserName + getContactByName:";
+        }
+    }
+
+    TweakFixLog(@"[Spotlight] 联系人来源=%@，原始数量=%lu",
+                listSource.length ? listSource : @"无",
+                (unsigned long)list.count);
+    if (list.count == 0) {
+        TweakFixLog(@"[Spotlight] 联系人读取结果为空，停止索引");
+        return @[];
+    }
+
+    NSMutableArray<NSDictionary *> *rows = [NSMutableArray arrayWithCapacity:list.count];
+    NSMutableSet<NSString *> *seen = [NSMutableSet setWithCapacity:list.count];
+    TweakFixSpotlightLogAvatarMethods(contactManager, @"CContactMgr");
+    NSUInteger skippedNoWxid = 0;
+    NSUInteger skippedDuplicate = 0;
+    NSUInteger skippedChatroom = 0;
+    NSUInteger skippedQQ = 0;
+    NSUInteger skippedConType = 0;
+    NSUInteger skippedPublicAccount = 0;
+    for (id contact in list) {
+        @autoreleasepool {
+            if (![contact isKindOfClass:[NSObject class]]) {
+                skippedNoWxid++;
+                continue;
+            }
+            NSString *wxid = TweakFixStringFromObject(contact, @"m_nsUsrName");
+            if (wxid.length == 0) {
+                skippedNoWxid++;
+                continue;
+            }
+            if ([wxid hasPrefix:@"gh_"]) {
+                skippedPublicAccount++;
+                continue;
+            }
+            if ([seen containsObject:wxid]) {
+                skippedDuplicate++;
+                continue;
+            }
+
+            if (TweakFixBoolFromObject(contact, @"isChatroom")) {
+                skippedChatroom++;
+                continue;
+            }
+            if (TweakFixBoolFromObject(contact, @"m_bIsQQContact")) {
+                skippedQQ++;
+                continue;
+            }
+            NSInteger conType = TweakFixIntegerFromObject(contact, @"m_uiConType");
+            if (conType > 0 && conType != 1) {
+                skippedConType++;
+                continue;
+            }
+
+            NSString *remark = TweakFixStringFromObject(contact, @"m_nsRemark") ?: @"";
+            NSString *nick = TweakFixStringFromObject(contact, @"m_nsNickName") ?: @"";
+            NSString *fullPY = TweakFixStringFromObject(contact, @"m_nsFullPY") ?: @"";
+            NSString *shortPY = TweakFixStringFromObject(contact, @"m_nsShortPY") ?: @"";
+            NSString *displayPY = TweakFixStringFromObject(contact, @"m_nsDisplayNamePY") ?: @"";
+    TweakFixSpotlightLogAvatarMethods(contactManager, @"CContactMgr");
+            NSString *imageValueName = TweakFixSpotlightAvatarValueName(contact, @[
+                @"m_nsHeadImage", @"m_headImage", @"headImage", @"avatarImage", @"m_nsAvatar"
+            ]);
+            NSString *pathValueName = TweakFixSpotlightAvatarValueName(contact, @[
+                @"m_nsHeadImgUrl", @"m_nsHeadUrl", @"m_nsBigHeadUrl", @"m_nsSmallHeadUrl", @"m_nsPortrait"
+            ]);
+            id imageValue = imageValueName ? TweakFixSpotlightObjectValue(contact, imageValueName) : nil;
+            id pathValue = pathValueName ? TweakFixSpotlightObjectValue(contact, pathValueName) : nil;
+            UIImage *avatarImage = TweakFixSpotlightImageFromValue(imageValue) ?: TweakFixSpotlightImageFromValue(pathValue);
+            if (remark.length == 0 && nick.length == 0 &&
+                [contactManager respondsToSelector:byNameSel]) {
+                id fresh = ((id (*)(id, SEL, id))objc_msgSend)(contactManager, byNameSel, wxid);
+                if (fresh && fresh != contact) {
+                    NSString *freshRemark = TweakFixStringFromObject(fresh, @"m_nsRemark") ?: @"";
+                    NSString *freshNick = TweakFixStringFromObject(fresh, @"m_nsNickName") ?: @"";
+                    NSString *freshFullPY = TweakFixStringFromObject(fresh, @"m_nsFullPY") ?: @"";
+                    NSString *freshShortPY = TweakFixStringFromObject(fresh, @"m_nsShortPY") ?: @"";
+                    NSString *freshDisplayPY = TweakFixStringFromObject(fresh, @"m_nsDisplayNamePY") ?: @"";
+                    if (freshRemark.length) remark = freshRemark;
+                    if (freshNick.length) nick = freshNick;
+                    if (freshFullPY.length) fullPY = freshFullPY;
+                    if (freshShortPY.length) shortPY = freshShortPY;
+                    if (freshDisplayPY.length) displayPY = freshDisplayPY;
+                }
+            }
+
+            [seen addObject:wxid];
+            NSString *fingerprint = [NSString stringWithFormat:@"%@|%@|%@", wxid, remark, nick];
+            [rows addObject:@{@"wxid": wxid,
+                              @"remark": remark,
+                              @"nick": nick,
+                              @"fullPY": fullPY,
+                              @"shortPY": shortPY,
+                              @"displayPY": displayPY,
+                              @"avatarImage": avatarImage ?: [NSNull null],
+                              @"avatarPath": [pathValue isKindOfClass:[NSString class]] ? pathValue : @"",
+                              @"fp": fingerprint}];
+        }
+    }
+    TweakFixLog(@"[Spotlight] 联系人过滤统计：保留=%lu 无wxid=%lu 重复=%lu 群=%lu QQ=%lu 类型不符=%lu 公众号=%lu",
+                (unsigned long)rows.count, (unsigned long)skippedNoWxid, (unsigned long)skippedDuplicate,
+                (unsigned long)skippedChatroom, (unsigned long)skippedQQ, (unsigned long)skippedConType,
+                (unsigned long)skippedPublicAccount);
+    TweakFixLog(@"[Spotlight] 读取联系人 %lu 个，可索引 %lu 个", (unsigned long)list.count, (unsigned long)rows.count);
+    return rows;
+}
+
+- (CSSearchableItem *)itemForRow:(NSDictionary *)row {
+    @try {
+        if (![row isKindOfClass:[NSDictionary class]]) {
+            TweakFixLog(@"[Spotlight] itemForRow 跳过：row 类型非法 %@", NSStringFromClass([row class]));
+            return nil;
+        }
+        NSString *wxid = row[@"wxid"];
+        if (![wxid isKindOfClass:[NSString class]] || wxid.length == 0) {
+            TweakFixLog(@"[Spotlight] itemForRow 跳过：wxid 非法");
+            return nil;
+        }
+        BOOL ios27Diagnostic = TweakFixSpotlightIsIOS27OrLater();
+        NSString *contentType = TweakFixSpotlightContentType();
+        CSSearchableItemAttributeSet *attributes =
+            [[CSSearchableItemAttributeSet alloc] initWithItemContentType:contentType];
+        NSString *title = row[@"remark"];
+        if (![title isKindOfClass:[NSString class]] || title.length == 0) title = row[@"nick"];
+        if (![title isKindOfClass:[NSString class]] || title.length == 0) title = wxid;
+        attributes.title = title;
+
+        NSMutableArray<NSString *> *keywords = [NSMutableArray array];
+        for (NSString *value in @[row[@"nick"], row[@"fullPY"], row[@"shortPY"], row[@"displayPY"], wxid]) {
+            if ([value isKindOfClass:[NSString class]] && value.length > 0 && ![keywords containsObject:value]) {
+                [keywords addObject:value];
+            }
+            if (keywords.count >= 20) break;
+        }
+        attributes.keywords = keywords;
+        attributes.contentDescription = @"微信好友";
+        if (!ios27Diagnostic) {
+            if (@available(iOS 15.0, *)) {
+                attributes.actionIdentifiers = @[kTFSpotlightActionVoiceCall];
+            }
+        }
+
+        NSData *thumbnail = ios27Diagnostic ? nil : [self thumbnailForWxid:wxid row:row];
+        if (thumbnail) {
+            attributes.thumbnailData = thumbnail;
+            TweakFixLog(@"[Spotlight] 头像读取成功：wxid=%@ contentType=%@ pngLength=%lu",
+                        wxid, contentType, (unsigned long)thumbnail.length);
+        } else {
+            TweakFixLog(@"[Spotlight] 头像未写入：wxid=%@ contentType=%@", wxid, contentType);
+        }
+
+        NSString *domainIdentifier = ios27Diagnostic ? nil : kTFSpotlightIdentifierDomain;
+        return [[CSSearchableItem alloc] initWithUniqueIdentifier:[kTFSpotlightIdentifierPrefix stringByAppendingString:wxid]
+                                                  domainIdentifier:domainIdentifier
+                                                      attributeSet:attributes];
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Spotlight] itemForRow 异常：name=%@ reason=%@", exception.name, exception.reason);
+        return nil;
+    }
+}
+
+- (NSData *)thumbnailForWxid:(NSString *)wxid row:(NSDictionary *)row {
+    if (![wxid isKindOfClass:[NSString class]] || wxid.length == 0) return nil;
+    @try {
+        id rowAvatarImage = row[@"avatarImage"];
+        if ([rowAvatarImage isKindOfClass:[UIImage class]]) {
+            NSData *rowData = TweakFixSpotlightThumbnailData((UIImage *)rowAvatarImage);
+            if (rowData) return rowData;
+        }
+        NSString *rowAvatarPath = row[@"avatarPath"];
+        UIImage *rowPathImage = TweakFixSpotlightImageFromValue(rowAvatarPath);
+        if (rowPathImage) {
+            NSData *rowPathData = TweakFixSpotlightThumbnailData(rowPathImage);
+            if (rowPathData) return rowPathData;
+        }
+
+        Class contactManagerClass = objc_getClass("CContactMgr");
+        if (!contactManagerClass) {
+            if (kTFSpotlightThumbFailureLogged++ < 3) {
+                TweakFixLog(@"[Spotlight] 头像读取失败：CContactMgr 类不存在");
+            }
+            return nil;
+        }
+        id contactManager = TweakFixService(@"CContactMgr");
+        if (!contactManager) contactManager = TweakFixSchemeService(@"CContactMgr");
+        if (!contactManager) {
+            if (kTFSpotlightThumbFailureLogged++ < 3) {
+                TweakFixLog(@"[Spotlight] 头像读取失败：CContactMgr 实例为空");
+            }
+            return nil;
+        }
+        SEL imageSel = NSSelectorFromString(@"getHeadImage:withCategory:");
+        if (![contactManager respondsToSelector:imageSel]) {
+            if (kTFSpotlightThumbFailureLogged++ < 3) {
+                TweakFixSpotlightLogAvatarMethods(contactManager, @"CContactMgr失败点");
+                NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+                for (NSString *name in @[
+                    @"getHeadImage:", @"getHeadImage:withCategory:", @"getHeadImg:", @"getHeadImg:withCategory:",
+                    @"headImageForUsrName:", @"headImageForUserName:", @"getContactHeadImage:",
+                    @"getAvatarImage:", @"getAvatarImage:withCategory:", @"getImageForUsrName:",
+                    @"getImage:withCategory:", @"getHeadImagePath:", @"headImagePathForUsrName:",
+                    @"getHeadImagePath:withCategory:"
+                ]) {
+                    if ([contactManager respondsToSelector:NSSelectorFromString(name)]) [candidates addObject:name];
+                }
+                TweakFixLog(@"[Spotlight] 头像读取失败：CContactMgr(%@) 不响应 getHeadImage:withCategory:，contactMgrClass=%@，可用候选=%@",
+                            NSStringFromClass([contactManager class]),
+                            NSStringFromClass(contactManagerClass),
+                            candidates.count ? [candidates componentsJoinedByString:@", "] : @"无");
+                id firstContact = nil;
+                SEL contactSel = NSSelectorFromString(@"getContactByName:");
+                if ([contactManager respondsToSelector:contactSel]) {
+                    firstContact = ((id (*)(id, SEL, id))objc_msgSend)(contactManager, contactSel, wxid);
+                }
+                TweakFixSpotlightLogAvatarMethods(firstContact, @"Contact失败点");
+            }
+            return nil;
+        }
+        UIImage *image = ((UIImage * (*)(id, SEL, id, NSInteger))objc_msgSend)(contactManager, imageSel, wxid, 0);
+        if (![image isKindOfClass:[UIImage class]]) {
+            if (kTFSpotlightThumbFailureLogged++ < 3) {
+                TweakFixLog(@"[Spotlight] 头像读取失败：wxid=%@ 返回空", wxid);
+            }
+            return nil;
+        }
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(kTFSpotlightThumbSide, kTFSpotlightThumbSide), NO, 1.0);
+        [image drawInRect:CGRectMake(0, 0, kTFSpotlightThumbSide, kTFSpotlightThumbSide)];
+        UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        NSData *png = scaled ? UIImagePNGRepresentation(scaled) : nil;
+        if (!png || png.length == 0 || png.length > kTFSpotlightThumbLimit) {
+            if (kTFSpotlightThumbFailureLogged++ < 5) {
+                TweakFixLog(@"[Spotlight] 头像读取失败：PNG 无效或过大 wxid=%@ length=%lu",
+                            wxid, (unsigned long)png.length);
+            }
+            return nil;
+        }
+        return png;
+    } @catch (NSException *exception) {
+        if (kTFSpotlightThumbFailureLogged++ < 5) {
+            TweakFixLog(@"[Spotlight] 头像读取异常：wxid=%@ name=%@ reason=%@", wxid, exception.name, exception.reason);
+        }
+        return nil;
+    }
+}
+
+- (void)persistSnapshot:(NSArray<NSDictionary *> *)rows {
+    NSMutableArray<NSString *> *ids = [NSMutableArray arrayWithCapacity:rows.count];
+    NSMutableDictionary *fingerprints = [NSMutableDictionary dictionaryWithCapacity:rows.count];
+    for (NSDictionary *row in rows) {
+        NSString *wxid = row[@"wxid"];
+        if (![wxid isKindOfClass:[NSString class]] || wxid.length == 0) continue;
+        [ids addObject:wxid];
+        fingerprints[wxid] = row[@"fp"];
+    }
+    [_prefs setObject:ids forKey:kTFSpotlightPrefIDs];
+    [_prefs setObject:fingerprints forKey:kTFSpotlightPrefFingerprints];
+    [_prefs setObject:[NSDate date] forKey:kTFSpotlightPrefLastTime];
+    [_prefs synchronize];
+}
+
+- (NSArray<NSString *> *)prefixedIdentifiersForWxids:(NSArray<NSString *> *)wxids {
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray arrayWithCapacity:wxids.count];
+    for (NSString *wxid in wxids) {
+        if ([wxid isKindOfClass:[NSString class]] && wxid.length) {
+            [identifiers addObject:[kTFSpotlightIdentifierPrefix stringByAppendingString:wxid]];
+        }
+    }
+    return identifiers;
+}
+
+- (NSString *)wxidFromUniqueIdentifier:(NSString *)identifier {
+    if (![identifier isKindOfClass:[NSString class]]) return nil;
+    if (![identifier hasPrefix:kTFSpotlightIdentifierPrefix]) return nil;
+    NSString *wxid = [identifier substringFromIndex:kTFSpotlightIdentifierPrefix.length];
+    return wxid.length ? wxid : nil;
+}
+
+@end
+
+#pragma mark - Spotlight 结果点击 / 生命周期自愈
+
+static BOOL (*orig_TFSpotlightContinueUserActivity)(id, SEL, id, id, id) = NULL;
+static BOOL (*orig_TFSpotlightDidFinishLaunching)(id, SEL, id, id) = NULL;
+static void (*orig_TFSpotlightDidBecomeActive)(id, SEL, id) = NULL;
+static UIViewController *TweakFixTopViewController(void);
+
+static UINavigationController *TFSpotlightTopNavigationController(void) {
+    UIViewController *top = TweakFixTopViewController();
+    if ([top isKindOfClass:[UINavigationController class]]) return (UINavigationController *)top;
+    if (top.navigationController) return top.navigationController;
+
+    UIApplication *app = [UIApplication sharedApplication];
+    UIWindow *keyWindow = nil;
+    for (UIWindow *window in app.windows) {
+        if (window.isKeyWindow) {
+            keyWindow = window;
+            break;
+        }
+    }
+    if (!keyWindow && app.windows.count) keyWindow = app.windows.firstObject;
+    if (!keyWindow) return nil;
+
+    UIViewController *vc = keyWindow.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    if ([vc isKindOfClass:[UINavigationController class]]) return (UINavigationController *)vc;
+    return vc.navigationController;
+}
+
+static void TFSpotlightStartCallWithWxid(NSString *wxid, BOOL video) {
+    if (wxid.length == 0) return;
+    @try {
+        UIViewController *top = TweakFixTopViewController();
+        UINavigationController *nav = nil;
+        if ([top isKindOfClass:[UINavigationController class]]) nav = (UINavigationController *)top;
+        if (!nav) nav = top.navigationController;
+        if (!nav) nav = TFSpotlightTopNavigationController();
+        NSArray<UIViewController *> *stack = nav.viewControllers ?: @[];
+        NSMutableArray<UIViewController *> *candidates = [NSMutableArray array];
+        if (top) [candidates addObject:top];
+        if ([top isKindOfClass:[UINavigationController class]]) {
+            [candidates addObjectsFromArray:((UINavigationController *)top).viewControllers];
+        }
+        for (UIViewController *vc in stack) [candidates addObject:vc];
+        if (nav.visibleViewController) [candidates addObject:nav.visibleViewController];
+        if (nav.topViewController) [candidates addObject:nav.topViewController];
+
+        Class msgClass = NSClassFromString(@"BaseMsgContentViewController");
+        SEL voiceSel = NSSelectorFromString(@"openVoiceCall");
+        SEL videoSel = NSSelectorFromString(@"openVideoCall");
+        SEL targetSel = video ? videoSel : voiceSel;
+        BOOL didCall = NO;
+        for (UIViewController *vc in candidates) {
+            if (!vc || !msgClass || ![vc isKindOfClass:msgClass]) continue;
+            if (![vc respondsToSelector:targetSel]) {
+                TweakFixLog(@"[Spotlight] %@ 不响应 %@", NSStringFromClass([vc class]),
+                            video ? @"openVideoCall" : @"openVoiceCall");
+                continue;
+            }
+            ((void (*)(id, SEL))objc_msgSend)(vc, targetSel);
+            didCall = YES;
+            TweakFixLog(@"[Spotlight] %@触发成功：wxid=%@ vc=%@", video ? @"视频通话" : @"语音通话",
+                        wxid, NSStringFromClass([vc class]));
+            break;
+        }
+        if (!didCall) {
+            TweakFixLog(@"[Spotlight] %@触发失败：未找到 BaseMsgContentViewController%@",
+                        video ? @"视频通话" : @"语音通话", msgClass ? @"" : @"（类不存在）");
+        }
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Spotlight] 通话触发异常：name=%@ reason=%@", exception.name, exception.reason);
+    }
+}
+
+static void TFSpotlightOpenChatWithWxid(NSString *wxid) {
+    if (wxid.length == 0) return;
+    @try {
+        id contactMgr = TweakFixService(@"CContactMgr");
+        if (!contactMgr) contactMgr = TweakFixSchemeService(@"CContactMgr");
+        id logicMgr = TweakFixService(@"MMMsgLogicManager");
+        if (!logicMgr) logicMgr = TweakFixSchemeService(@"MMMsgLogicManager");
+        SEL contactSel = NSSelectorFromString(@"getContactByName:");
+        SEL pushSel = NSSelectorFromString(@"PushOtherBaseMsgControllerByContact:navigationController:animated:");
+        if (!contactMgr || !logicMgr || ![contactMgr respondsToSelector:contactSel] ||
+            ![logicMgr respondsToSelector:pushSel]) {
+            TweakFixLog(@"[Spotlight] 打开聊天失败：微信接口不可用 contact=%@ logic=%@",
+                        contactMgr ? @"有" : @"空", logicMgr ? @"有" : @"空");
+            return;
+        }
+
+        id contact = ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, contactSel, wxid);
+        if (!contact) {
+            TweakFixLog(@"[Spotlight] 打开聊天失败：找不到联系人 %@", wxid);
+            return;
+        }
+        UINavigationController *nav = TFSpotlightTopNavigationController();
+        if (!nav) {
+            TweakFixLog(@"[Spotlight] 打开聊天失败：拿不到 navigationController");
+            return;
+        }
+
+        ((void (*)(id, SEL, id, UINavigationController *, BOOL))objc_msgSend)(
+            logicMgr, pushSel, contact, nav, YES);
+        TweakFixLog(@"[Spotlight] 打开聊天成功：%@ nav=%@", wxid, NSStringFromClass([nav class]));
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Spotlight] 打开聊天异常：name=%@ reason=%@", exception.name, exception.reason);
+    }
+}
+
+static BOOL TweakFixSpotlightContinueUserActivity(id self, SEL _cmd, id application, id activity, id restorationHandler) {
+    if ([activity isKindOfClass:[NSUserActivity class]]) {
+        NSUserActivity *userActivity = (NSUserActivity *)activity;
+        TweakFixLog(@"[Spotlight] continueUserActivity type=%@ userInfo=%@",
+                    userActivity.activityType, userActivity.userInfo);
+        BOOL isCoreSpotlightActivity =
+            [userActivity.activityType isEqualToString:CSSearchableItemActionType] ||
+            [userActivity.activityType isEqualToString:CSSearchableItemActivityIdentifier];
+        if (isCoreSpotlightActivity) {
+            NSString *uid = userActivity.userInfo[CSSearchableItemActivityIdentifier];
+            if (![uid isKindOfClass:[NSString class]]) {
+                uid = userActivity.userInfo[@"kMDItemIdentifier"];
+            }
+            NSString *wxid = [[TweakFixSpotlightIndexer sharedIndexer] wxidFromUniqueIdentifier:uid];
+            NSString *action = nil;
+            if (@available(iOS 15.0, *)) {
+                action = userActivity.userInfo[CSActionIdentifier];
+            }
+            TweakFixLog(@"[Spotlight] 解析索引 uid=%@ wxid=%@ action=%@", uid, wxid, action ?: @"无");
+            if (wxid.length) {
+                BOOL voiceAction = [action isEqualToString:kTFSpotlightActionVoiceCall];
+                TweakFixLog(@"[Spotlight] 点击索引结果：%@%@", wxid,
+                            voiceAction ? @"（语音按钮）" : @"（打开聊天）");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    TFSpotlightOpenChatWithWxid(wxid);
+                    if (voiceAction) {
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                                       dispatch_get_main_queue(), ^{
+                            TFSpotlightStartCallWithWxid(wxid, NO);
+                        });
+                    }
+                });
+                return YES;
+            }
+        }
+    }
+    if (orig_TFSpotlightContinueUserActivity) {
+        return orig_TFSpotlightContinueUserActivity(self, _cmd, application, activity, restorationHandler);
+    }
+    return NO;
+}
+
+static BOOL TweakFixSpotlightDidFinishLaunching(id self, SEL _cmd, id application, id launchOptions) {
+    BOOL result = orig_TFSpotlightDidFinishLaunching
+        ? orig_TFSpotlightDidFinishLaunching(self, _cmd, application, launchOptions)
+        : YES;
+    if (SpotlightContactsEnabled()) {
+        TweakFixEnsureSpotlightInfoPlistActions();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                       dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            [[TweakFixSpotlightIndexer sharedIndexer] refreshIfNeeded];
+        });
+    }
+    return result;
+}
+
+static void TweakFixSpotlightDidBecomeActive(id self, SEL _cmd, id application) {
+    if (orig_TFSpotlightDidBecomeActive) orig_TFSpotlightDidBecomeActive(self, _cmd, application);
+    if (SpotlightContactsEnabled()) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            [[TweakFixSpotlightIndexer sharedIndexer] refreshIfNeeded];
+        });
+    }
+}
+
+static void TweakFixForwardPostJSON(NSDictionary *payload) {
     NSString *webhook = ForwardWebhook();
     if (webhook.length == 0) {
         return;
     }
     NSURL *url = [NSURL URLWithString:webhook];
     if (!url) {
-        TFLog(@"[Forward] Webhook 地址非法：%@", webhook);
+        TweakFixLog(@"[Forward] Webhook 地址非法：%@", webhook);
         return;
     }
     NSError *jsonError = nil;
     NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&jsonError];
     if (!body) {
-        TFLog(@"[Forward] 组装 JSON 失败：%@", jsonError.localizedDescription);
+        TweakFixLog(@"[Forward] 组装 JSON 失败：%@", jsonError.localizedDescription);
         return;
     }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = @"POST";
     request.timeoutInterval = 15.0;
     [request setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
-    [request setValue:@"Tweakfix/1.0" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"TweakFix/1.0" forHTTPHeaderField:@"User-Agent"];
     request.HTTPBody = body;
 
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
                                                              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         if (error) {
-            TFLog(@"[Forward] Webhook 推送失败(%ld)：%@", (long)status, error.localizedDescription);
+            TweakFixLog(@"[Forward] Webhook 推送失败(%ld)：%@", (long)status, error.localizedDescription);
         } else {
-            TFLog(@"[Forward] Webhook 推送成功(%ld)：%@", (long)status, payload[@"chat_id"] ?: @"");
+            TweakFixLog(@"[Forward] Webhook 推送成功(%ld)：%@", (long)status, payload[@"chat_id"] ?: @"");
         }
     }];
     [task resume];
 }
 
 // 收到一条消息：判定私聊/群聊、白名单、组装字段并 POST
-static void ABForwardHandleIncomingMessage(id wrap) {
+static void TweakFixForwardHandleIncomingMessage(id wrap) {
     if (!wrap || !ForwardEnabled() || ForwardWebhook().length == 0) {
         return;
     }
 
-    NSString *from = ABGetObject(wrap, @"m_nsFromUsr") ?: @"";
-    NSString *to = ABGetObject(wrap, @"m_nsToUsr") ?: @"";
-    NSString *realChat = ABGetObject(wrap, @"m_nsRealChatUsr") ?: @"";
+    NSString *from = TweakFixGetObject(wrap, @"m_nsFromUsr") ?: @"";
+    NSString *to = TweakFixGetObject(wrap, @"m_nsToUsr") ?: @"";
+    NSString *realChat = TweakFixGetObject(wrap, @"m_nsRealChatUsr") ?: @"";
     if (![from isKindOfClass:[NSString class]]) from = @"";
     if (![to isKindOfClass:[NSString class]]) to = @"";
     if (![realChat isKindOfClass:[NSString class]]) realChat = @"";
 
-    NSString *selfId = ABCurrentWxid();
+    NSString *selfId = TweakFixCurrentWxid();
     if (from.length > 0 && selfId.length > 0 && [from isEqualToString:selfId]) {
         return; // 自己发出的消息不转发，避免回环
     }
@@ -1718,11 +3571,11 @@ static void ABForwardHandleIncomingMessage(id wrap) {
     if (IsGroupChatName(realChat)) {
         isGroup = YES;
         chat = realChat;
-        sender = ABExtractGroupSender(wrap, from);
+        sender = TweakFixExtractGroupSender(wrap, from);
     } else if (IsGroupChatName(from)) {
         isGroup = YES;
         chat = from;
-        sender = ABExtractGroupSender(wrap, from);
+        sender = TweakFixExtractGroupSender(wrap, from);
     } else if (IsGroupChatName(to)) {
         isGroup = YES;
         chat = to;
@@ -1745,8 +3598,8 @@ static void ABForwardHandleIncomingMessage(id wrap) {
         return;
     }
 
-    NSInteger typeCode = (NSInteger)ABGetUInt(wrap, @"m_uiMessageType");
-    NSString *content = ABGetObject(wrap, @"m_nsContent") ?: @"";
+    NSInteger typeCode = (NSInteger)TweakFixGetUInt(wrap, @"m_uiMessageType");
+    NSString *content = TweakFixGetObject(wrap, @"m_nsContent") ?: @"";
     if (![content isKindOfClass:[NSString class]]) {
         content = [content description] ?: @"";
     }
@@ -1758,23 +3611,23 @@ static void ABForwardHandleIncomingMessage(id wrap) {
     // 超出时间限制的消息直接丢弃（本地补发/离线堆积的老消息）
     NSInteger maxMinutes = ForwardMaxMinutes();
     if (maxMinutes > 0) {
-        unsigned int createTime = ABGetUInt(wrap, @"m_uiCreateTime");
+        unsigned int createTime = TweakFixGetUInt(wrap, @"m_uiCreateTime");
         if (createTime > 0) {
             NSTimeInterval age = [[NSDate date] timeIntervalSince1970] - (NSTimeInterval)createTime;
             if (age > (NSTimeInterval)maxMinutes * 60) {
-                TFLog(@"[Forward] 丢弃超时消息：%@（%ld 秒前）", chat, (long)age);
+                TweakFixLog(@"[Forward] 丢弃超时消息：%@（%ld 秒前）", chat, (long)age);
                 return;
             }
         }
     }
     // 对齐 WeChatFerry 的 WxMsg 回调字段
-    unsigned int msgId = ABGetUInt(wrap, @"m_uiMesLocalID");
+    unsigned int msgId = TweakFixGetUInt(wrap, @"m_uiMesLocalID");
     if (msgId == 0) {
-        msgId = (unsigned int)ABGetUInt(wrap, @"m_uiMesSvrID");
+        msgId = (unsigned int)TweakFixGetUInt(wrap, @"m_uiMesSvrID");
     }
     BOOL isAt = NO;
     if (isGroup && selfId.length > 0) {
-        NSString *src = ABGetObject(wrap, @"m_nsMsgSource");
+        NSString *src = TweakFixGetObject(wrap, @"m_nsMsgSource");
         if ([src isKindOfClass:[NSString class]]) {
             NSString *atPattern = [NSString stringWithFormat:@"<atusername><!\\[CDATA\\[%@\\]\\]></atusername>", selfId];
             if ([src rangeOfString:atPattern].location != NSNotFound ||
@@ -1783,8 +3636,8 @@ static void ABForwardHandleIncomingMessage(id wrap) {
             }
         }
     }
-    NSString *userName = ABDisplayNameForUsr(sender);
-    NSString *chatName = ABDisplayNameForUsr(chat);
+    NSString *userName = TweakFixDisplayNameForUsr(sender);
+    NSString *chatName = TweakFixDisplayNameForUsr(chat);
     NSDictionary *payload = @{
         @"id"        : @(msgId),
         @"type"      : @(typeCode),
@@ -1798,17 +3651,17 @@ static void ABForwardHandleIncomingMessage(id wrap) {
         @"is_self"   : @(NO),
         @"is_at"     : @(isAt)
     };
-    TFLog(@"[Forward] 转发 %@ %@ -> %@", isGroup ? @"群聊" : @"私聊", chat, ABMsgTypeName(typeCode));
-    ABForwardPostJSON(payload);
+    TweakFixLog(@"[Forward] 转发 %@ %@ -> %@", isGroup ? @"群聊" : @"私聊", chat, TweakFixMsgTypeName(typeCode));
+    TweakFixForwardPostJSON(payload);
 }
 
 #pragma mark - 本地 HTTP 服务
 
-static int gABListenFD = -1;
-static NSInteger gABListenPort = 0;
+static int gTweakFixListenFD = -1;
+static NSInteger gTweakFixListenPort = 0;
 
 // 枚举当前所有 IPv4 接口：name -> ip（同名接口取第一个）
-static NSDictionary *ABCurrentIPv4Map(void) {
+static NSDictionary *TweakFixCurrentIPv4Map(void) {
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     struct ifaddrs *addrs = NULL;
     if (getifaddrs(&addrs) != 0) {
@@ -1835,7 +3688,7 @@ static NSDictionary *ABCurrentIPv4Map(void) {
     return map;
 }
 
-static BOOL ABIsPrivateIPv4(NSString *ip) {
+static BOOL TweakFixIsPrivateIPv4(NSString *ip) {
     NSArray<NSString *> *parts = [ip componentsSeparatedByString:@"."];
     if (parts.count != 4) {
         return NO;
@@ -1854,9 +3707,9 @@ static BOOL ABIsPrivateIPv4(NSString *ip) {
     return NO;
 }
 
-static NSString *ABDetectWiFiIPAddress(void) {
-    NSDictionary *map = ABCurrentIPv4Map();
-    TFLog(@"[LocalAPI] 接口地址：%@", map);
+static NSString *TweakFixDetectWiFiIPAddress(void) {
+    NSDictionary *map = TweakFixCurrentIPv4Map();
+    TweakFixLog(@"[LocalAPI] 接口地址：%@", map);
     // iOS 的 Wi-Fi 通常是 en0；个人热点共享给其他设备时是 bridge100
     for (NSString *name in @[ @"en0", @"en1", @"bridge100" ]) {
         NSString *ip = map[name];
@@ -1870,30 +3723,30 @@ static NSString *ABDetectWiFiIPAddress(void) {
             continue;
         }
         NSString *ip = map[name];
-        if (ABIsPrivateIPv4(ip)) {
+        if (TweakFixIsPrivateIPv4(ip)) {
             return ip;
         }
     }
     return nil;
 }
 
-static NSString *ABWiFiIPAddress(void) {
+static NSString *TweakFixWiFiIPAddress(void) {
     NSString *manual = LocalAPIIPManual();
     if (manual.length > 0) {
         return manual;
     }
-    return ABDetectWiFiIPAddress();
+    return TweakFixDetectWiFiIPAddress();
 }
 
-static NSString *ABLocalAPIAddress(void) {
-    NSString *ip = ABWiFiIPAddress();
+static NSString *TweakFixLocalAPIAddress(void) {
+    NSString *ip = TweakFixWiFiIPAddress();
     if (ip.length == 0) {
         return [NSString stringWithFormat:@"http://未连接Wi-Fi:%ld", (long)LocalAPIPort()];
     }
     return [NSString stringWithFormat:@"http://%@:%ld", ip, (long)LocalAPIPort()];
 }
 
-static void ABHTTPWriteJSON(int fd, int statusCode, NSDictionary *json) {
+static void TweakFixHTTPWriteJSON(int fd, int statusCode, NSDictionary *json) {
     NSData *body = [NSJSONSerialization dataWithJSONObject:(json ?: @{}) options:0 error:NULL];
     NSString *head = [NSString stringWithFormat:
                       @"HTTP/1.1 %d %@\r\n"
@@ -1914,7 +3767,7 @@ static void ABHTTPWriteJSON(int fd, int statusCode, NSDictionary *json) {
     }
 }
 
-static NSInteger ABTypeCodeFromValue(id value) {
+static NSInteger TweakFixTypeCodeFromValue(id value) {
     if ([value isKindOfClass:[NSNumber class]]) {
         return [value integerValue];
     }
@@ -1927,7 +3780,7 @@ static NSInteger ABTypeCodeFromValue(id value) {
     return 1;
 }
 
-static NSString *ABFirstString(NSDictionary *body, NSArray<NSString *> *keys) {
+static NSString *TweakFixFirstString(NSDictionary *body, NSArray<NSString *> *keys) {
     for (NSString *key in keys) {
         id value = body[key];
         if ([value isKindOfClass:[NSString class]] && [value length] > 0) {
@@ -1941,11 +3794,11 @@ static NSString *ABFirstString(NSDictionary *body, NSArray<NSString *> *keys) {
 }
 
 // 处理 /send：解析 to / type / content / url，线程安全地投递到主线程发送
-static NSDictionary *ABHandleSendPayload(NSDictionary *body) {
-    NSString *toUser = ABFirstString(body, @[ @"to", @"wxid", @"chatId", @"chat", @"toUser", @"userName" ]);
-    NSString *content = ABFirstString(body, @[ @"content", @"text", @"message" ]);
-    NSString *mediaURL = ABFirstString(body, @[ @"url", @"mediaUrl", @"media", @"imageUrl", @"videoUrl" ]);
-    NSInteger typeCode = ABTypeCodeFromValue(body[@"type"] ?: body[@"msgType"] ?: @1);
+static NSDictionary *TweakFixHandleSendPayload(NSDictionary *body) {
+    NSString *toUser = TweakFixFirstString(body, @[ @"to", @"wxid", @"chatId", @"chat", @"toUser", @"userName" ]);
+    NSString *content = TweakFixFirstString(body, @[ @"content", @"text", @"message" ]);
+    NSString *mediaURL = TweakFixFirstString(body, @[ @"url", @"mediaUrl", @"media", @"imageUrl", @"videoUrl" ]);
+    NSInteger typeCode = TweakFixTypeCodeFromValue(body[@"type"] ?: body[@"msgType"] ?: @1);
 
     // 统一约定：图片/表情/视频/语音的地址也放在 content 里；未单独提供 url 时取 content
     if (mediaURL.length == 0 && ([content hasPrefix:@"http://"] || [content hasPrefix:@"https://"])) {
@@ -1961,8 +3814,8 @@ static NSDictionary *ABHandleSendPayload(NSDictionary *body) {
         if (![mediaURL hasPrefix:@"http://"] && ![mediaURL hasPrefix:@"https://"]) {
             return @{ @"ok": @NO, @"error": @"media url must start with http(s)" };
         }
-        ABDownloadAndSendMedia(toUser, typeCode, mediaURL);
-        return @{ @"ok": @YES, @"queued": @YES, @"to": toUser, @"type": ABMsgTypeName(typeCode) };
+        TweakFixDownloadAndSendMedia(toUser, typeCode, mediaURL);
+        return @{ @"ok": @YES, @"queued": @YES, @"to": toUser, @"type": TweakFixMsgTypeName(typeCode) };
     }
 
     if (content.length == 0 && mediaURL.length == 0) {
@@ -1971,14 +3824,14 @@ static NSDictionary *ABHandleSendPayload(NSDictionary *body) {
 
     NSString *text = content.length > 0 ? content : mediaURL;
     dispatch_async(dispatch_get_main_queue(), ^{
-        ABSendTextMessage(toUser, text);
+        TweakFixSendTextMessage(toUser, text);
     });
     return @{ @"ok": @YES, @"to": toUser, @"type": @"text" };
 }
 
-static NSArray *ABVoiceLogTail(void) {
+static NSArray *TweakFixVoiceLogTail(void) {
     NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *file = [dir stringByAppendingPathComponent:@"Tweakfix_voice.log"];
+    NSString *file = [dir stringByAppendingPathComponent:@"TweakFix_voice.log"];
     NSString *text = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL];
     if (text.length == 0) return @[];
     NSArray *lines = [text componentsSeparatedByString:@"\n"];
@@ -1991,7 +3844,7 @@ static NSArray *ABVoiceLogTail(void) {
     return tail;
 }
 
-static void ABHTTPHandleClient(int clientFD) {
+static void TweakFixHTTPHandleClient(int clientFD) {
     struct timeval timeout = { 10, 0 };
     setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
@@ -2015,7 +3868,7 @@ static void ABHTTPHandleClient(int clientFD) {
     }
 
     if (headerEnd <= 0) {
-        ABHTTPWriteJSON(clientFD, 400, @{ @"ok": @NO, @"error": @"bad request" });
+        TweakFixHTTPWriteJSON(clientFD, 400, @{ @"ok": @NO, @"error": @"bad request" });
         close(clientFD);
         return;
     }
@@ -2066,37 +3919,37 @@ static void ABHTTPHandleClient(int clientFD) {
             }
         }
         if (![provided isEqualToString:token]) {
-            ABHTTPWriteJSON(clientFD, 403, @{ @"ok": @NO, @"error": @"invalid token" });
+            TweakFixHTTPWriteJSON(clientFD, 403, @{ @"ok": @NO, @"error": @"invalid token" });
             close(clientFD);
             return;
         }
     }
 
     if ([path isEqualToString:@"/status"]) {
-        ABHTTPWriteJSON(clientFD, 200, @{
+        TweakFixHTTPWriteJSON(clientFD, 200, @{
             @"ok": @YES,
             @"version": kPluginVersion ?: @"",
-            @"wxid": ABCurrentWxid() ?: @"",
+            @"wxid": TweakFixCurrentWxid() ?: @"",
             @"port": @(LocalAPIPort()),
             @"forward": @(ForwardEnabled() && ForwardWebhook().length > 0),
             @"privateForward": @(ForwardPrivateEnabled()),
             @"groups": @(ForwardGroupWhitelist().count),
-            @"lastSend": gABLastSendDetail ?: @"",
-            @"trace": gABSendTrace ?: @[],
-            @"voiceLog": ABVoiceLogTail() ?: @[]
+            @"lastSend": gTweakFixLastSendDetail ?: @"",
+            @"trace": gTweakFixSendTrace ?: @[],
+            @"voiceLog": TweakFixVoiceLogTail() ?: @[]
         });
         close(clientFD);
         return;
     }
 
     if (![path isEqualToString:@"/send"] && ![path isEqualToString:@"/api/send"]) {
-        ABHTTPWriteJSON(clientFD, 404, @{ @"ok": @NO, @"error": @"not found" });
+        TweakFixHTTPWriteJSON(clientFD, 404, @{ @"ok": @NO, @"error": @"not found" });
         close(clientFD);
         return;
     }
 
     if (![method isEqualToString:@"POST"]) {
-        ABHTTPWriteJSON(clientFD, 405, @{ @"ok": @NO, @"error": @"use POST" });
+        TweakFixHTTPWriteJSON(clientFD, 405, @{ @"ok": @NO, @"error": @"use POST" });
         close(clientFD);
         return;
     }
@@ -2106,34 +3959,34 @@ static void ABHTTPHandleClient(int clientFD) {
         json = [NSJSONSerialization JSONObjectWithData:bodyData options:0 error:NULL];
     }
     if (![json isKindOfClass:[NSDictionary class]]) {
-        ABHTTPWriteJSON(clientFD, 400, @{ @"ok": @NO, @"error": @"body must be JSON object" });
+        TweakFixHTTPWriteJSON(clientFD, 400, @{ @"ok": @NO, @"error": @"body must be JSON object" });
         close(clientFD);
         return;
     }
 
-    NSDictionary *result = ABHandleSendPayload((NSDictionary *)json);
-    ABHTTPWriteJSON(clientFD, [result[@"ok"] boolValue] ? 200 : 400, result);
+    NSDictionary *result = TweakFixHandleSendPayload((NSDictionary *)json);
+    TweakFixHTTPWriteJSON(clientFD, [result[@"ok"] boolValue] ? 200 : 400, result);
     close(clientFD);
 }
 
-static void ABHTTPStopServer(void) {
-    if (gABListenFD >= 0) {
-        close(gABListenFD);
-        gABListenFD = -1;
-        gABListenPort = 0;
-        TFLog(@"[LocalAPI] 已停止");
+static void TweakFixHTTPStopServer(void) {
+    if (gTweakFixListenFD >= 0) {
+        close(gTweakFixListenFD);
+        gTweakFixListenFD = -1;
+        gTweakFixListenPort = 0;
+        TweakFixLog(@"[LocalAPI] 已停止");
     }
 }
 
-static BOOL ABHTTPStartServer(NSInteger port) {
-    if (gABListenFD >= 0 && gABListenPort == port) {
+static BOOL TweakFixHTTPStartServer(NSInteger port) {
+    if (gTweakFixListenFD >= 0 && gTweakFixListenPort == port) {
         return YES;
     }
-    ABHTTPStopServer();
+    TweakFixHTTPStopServer();
 
     int listenFD = socket(AF_INET, SOCK_STREAM, 0);
     if (listenFD < 0) {
-        TFLog(@"[LocalAPI] socket 创建失败：%s", strerror(errno));
+        TweakFixLog(@"[LocalAPI] socket 创建失败：%s", strerror(errno));
         return NO;
     }
     int reuse = 1;
@@ -2146,32 +3999,32 @@ static BOOL ABHTTPStartServer(NSInteger port) {
     addr.sin_port = htons((unsigned short)port);
 
     if (bind(listenFD, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        TFLog(@"[LocalAPI] 端口 %ld 绑定失败：%s", (long)port, strerror(errno));
+        TweakFixLog(@"[LocalAPI] 端口 %ld 绑定失败：%s", (long)port, strerror(errno));
         close(listenFD);
         return NO;
     }
     if (listen(listenFD, 16) != 0) {
-        TFLog(@"[LocalAPI] listen 失败：%s", strerror(errno));
+        TweakFixLog(@"[LocalAPI] listen 失败：%s", strerror(errno));
         close(listenFD);
         return NO;
     }
 
-    gABListenFD = listenFD;
-    gABListenPort = port;
-    TFLog(@"[LocalAPI] 已启动 %@", ABLocalAPIAddress());
+    gTweakFixListenFD = listenFD;
+    gTweakFixListenPort = port;
+    TweakFixLog(@"[LocalAPI] 已启动 %@", TweakFixLocalAPIAddress());
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        while (gABListenFD >= 0) {
-            int clientFD = accept(gABListenFD, NULL, NULL);
+        while (gTweakFixListenFD >= 0) {
+            int clientFD = accept(gTweakFixListenFD, NULL, NULL);
             if (clientFD < 0) {
                 if (errno == EINTR) continue;
                 break;
             }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
                 @try {
-                    ABHTTPHandleClient(clientFD);
+                    TweakFixHTTPHandleClient(clientFD);
                 } @catch (NSException *exception) {
-                    TFLog(@"[LocalAPI] 处理请求异常：%@", exception.reason);
+                    TweakFixLog(@"[LocalAPI] 处理请求异常：%@", exception.reason);
                     close(clientFD);
                 }
             });
@@ -2180,11 +4033,11 @@ static BOOL ABHTTPStartServer(NSInteger port) {
     return YES;
 }
 
-static void ABHTTPRestartServerIfNeeded(void) {
+static void TweakFixHTTPRestartServerIfNeeded(void) {
     if (LocalAPIEnabled()) {
-        ABHTTPStartServer(LocalAPIPort());
+        TweakFixHTTPStartServer(LocalAPIPort());
     } else {
-        ABHTTPStopServer();
+        TweakFixHTTPStopServer();
     }
 }
 
@@ -2217,7 +4070,7 @@ static void ScanAndApply(UIView *view, BOOL hide) {
                     label.hidden = YES;
                     if (![g_hiddenURLLabels containsObject:label]) {
                         [g_hiddenURLLabels addObject:label];
-                        TFLog(@"[APIBlocker] hide browser URL label: %@", label.text);
+                        TweakFixLog(@"[TweakFix] hide browser URL label: %@", label.text);
                     }
                 }
             } else {
@@ -2248,7 +4101,7 @@ static void ScanNavBarsInView(UIView *view, BOOL hide) {
 
 static void (*orig_UINavigationBarLayoutSubviews)(id, SEL);
 
-static void APIBlockerUINavigationBarLayoutSubviews(id self, SEL _cmd) {
+static void TweakFixUINavigationBarLayoutSubviews(id self, SEL _cmd) {
     orig_UINavigationBarLayoutSubviews(self, _cmd);
     if (BrowserURLHideEnabled()) {
         ScanAndApply(self, YES);
@@ -2262,25 +4115,25 @@ static void APIBlockerUINavigationBarLayoutSubviews(id self, SEL _cmd) {
 
 static BOOL g_registered = NO;
 
-static void RegisterAPIBlockerPlugin(WCPluginsMgr *mgr) {
+static void RegisterTweakFixPlugin(WCPluginsMgr *mgr) {
     if (g_registered || !mgr) {
         return;
     }
     g_registered = YES;
     @try {
-        [mgr registerControllerWithTitle:@"请求拦截" version:kPluginVersion controller:@"APIBlockerSettingsViewController"];
-        TFLog(@"[APIBlocker] registered controller into WCPluginsMgr");
+        [mgr registerControllerWithTitle:@"请求拦截" version:kPluginVersion controller:@"TweakFixSettingsViewController"];
+        TweakFixLog(@"[TweakFix] registered controller into WCPluginsMgr");
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] WCPluginsMgr register failed: %@", exception);
+        TweakFixLog(@"[TweakFix] WCPluginsMgr register failed: %@", exception);
     }
 }
 
 static IMP orig_WCPluginsMgrInit;
 
-static id APIBlockerWCPluginsMgrInit(id self, SEL _cmd) {
+static id TweakFixWCPluginsMgrInit(id self, SEL _cmd) {
     self = ((id (*)(id, SEL))orig_WCPluginsMgrInit)(self, _cmd);
     if (self) {
-        RegisterAPIBlockerPlugin(self);
+        RegisterTweakFixPlugin(self);
     }
     return self;
 }
@@ -2534,6 +4387,222 @@ static BOOL ClassImplementsMethod(Class cls, SEL sel) {
     return (superMethod == NULL) || (method != superMethod);
 }
 
+#pragma mark - 打开 Url Scheme
+
+static id TweakFixCurrentServiceCenter(void) {
+    Class ctx = NSClassFromString(@"MMContext");
+    if (ctx && [ctx respondsToSelector:@selector(currentContext)]) {
+        id context = [ctx currentContext];
+        if (context) return context;
+    }
+    Class center = NSClassFromString(@"MMServiceCenter");
+    if (center && [center respondsToSelector:@selector(defaultCenter)]) {
+        return [center defaultCenter];
+    }
+    return nil;
+}
+
+static id TweakFixSchemeService(NSString *className) {
+    Class cls = NSClassFromString(className);
+    if (!cls) {
+        return nil;
+    }
+    id center = TweakFixCurrentServiceCenter();
+    if (!center) {
+        return nil;
+    }
+    SEL getSel = NSSelectorFromString(@"getService:");
+    if (![center respondsToSelector:getSel]) {
+        return nil;
+    }
+    return ((id (*)(id, SEL, Class))objc_msgSend)(center, getSel, cls);
+}
+
+static UIViewController *TweakFixTopViewController(void) {
+    Class managerClass = NSClassFromString(@"CAppViewControllerManager");
+    SEL managerSel = NSSelectorFromString(@"getAppViewControllerManager");
+    if (!managerClass || ![managerClass respondsToSelector:managerSel]) {
+        return nil;
+    }
+    id manager = ((id (*)(id, SEL))objc_msgSend)(managerClass, managerSel);
+    if (!manager) {
+        return nil;
+    }
+    SEL windowSel = NSSelectorFromString(@"getMainWindow");
+    if (![manager respondsToSelector:windowSel]) {
+        return nil;
+    }
+    UIWindow *window = ((UIWindow * (*)(id, SEL))objc_msgSend)(manager, windowSel);
+    if (!window) return nil;
+    SEL topSel = NSSelectorFromString(@"topViewControllerOfWindow:");
+    if ([managerClass respondsToSelector:topSel]) {
+        return ((UIViewController * (*)(id, SEL, UIWindow *))objc_msgSend)(managerClass, topSel, window);
+    }
+    UIViewController *top = window.rootViewController;
+    while (top.presentedViewController) {
+        top = top.presentedViewController;
+    }
+    return top;
+}
+
+static void TweakFixPushSchemeViewController(UIViewController *viewController) {
+    if (!viewController) return;
+    UIViewController *top = TweakFixTopViewController();
+    UINavigationController *nav = top.navigationController;
+    if (!nav && [top isKindOfClass:[UINavigationController class]]) {
+        nav = (UINavigationController *)top;
+    }
+    SEL pushLower = NSSelectorFromString(@"pushViewController:animated:");
+    SEL pushUpper = NSSelectorFromString(@"PushViewController:animated:");
+    if ([nav respondsToSelector:pushLower]) {
+        ((void (*)(id, SEL, UIViewController *, BOOL))objc_msgSend)(nav, pushLower, viewController, YES);
+    } else if ([nav respondsToSelector:pushUpper]) {
+        ((void (*)(id, SEL, UIViewController *, BOOL))objc_msgSend)(nav, pushUpper, viewController, YES);
+    }
+}
+
+static NSString *TweakFixPercentDecodedString(NSString *raw) {
+    NSString *decoded = [raw stringByRemovingPercentEncoding];
+    return decoded ?: raw;
+}
+
+// attach 按扩展名判断图片/视频，默认按图片处理
+static NSInteger TweakFixSchemeMediaTypeForAttach(NSString *attach) {
+    if (attach.length == 0) return 3;
+    NSString *path = attach;
+    NSURL *u = [NSURL URLWithString:attach];
+    if (u.path.length > 0) path = u.path;
+    NSString *ext = path.pathExtension.lowercaseString;
+    NSArray *videoExts = @[@"mp4", @"mov", @"m4v", @"avi", @"mkv", @"webm", @"mpg", @"mpeg"];
+    return [videoExts containsObject:ext] ? 43 : 3;
+}
+
+static void TweakFixHandleUrlSchemeAction(NSURL *url) {
+    NSString *urlString = url.absoluteString;
+    if (urlString.length == 0) return;
+
+    static NSString *const prefix = @"weixin://send/";
+    if (![urlString hasPrefix:prefix]) return;
+    NSString *payload = [urlString substringFromIndex:prefix.length];
+
+    if ([payload hasPrefix:@"url="]) {
+        NSString *target = TweakFixPercentDecodedString([payload substringFromIndex:4]);
+        NSURL *targetURL = [NSURL URLWithString:target];
+        Class webClass = NSClassFromString(@"MMWebViewController");
+        if (!targetURL || !webClass) return;
+        SEL webInitSel = NSSelectorFromString(@"initWithURL:presentModal:extraInfo:");
+        if (![webClass instancesRespondToSelector:webInitSel]) return;
+        id webVC = ((id (*)(id, SEL, NSURL *, BOOL, id))objc_msgSend)([webClass alloc], webInitSel, targetURL, NO, nil);
+        TweakFixPushSchemeViewController(webVC);
+        TweakFixLog(@"[UrlScheme] 打开网页：%@", target);
+        return;
+    }
+
+    if ([payload hasPrefix:@"weapp="]) {
+        NSString *appName = [NSString stringWithFormat:@"%@@app", [payload substringFromIndex:6]];
+        Class parameterClass = NSClassFromString(@"WAAppOpenParameter");
+        Class preloadClass = NSClassFromString(@"WAAppContactPreLoader");
+        id preloader = TweakFixSchemeService(@"WAAppContactPreLoader");
+        if (!parameterClass || !preloader || !preloadClass) return;
+        SEL parameterSel = NSSelectorFromString(@"initWithWeAppUsername:");
+        SEL openSel = NSSelectorFromString(@"openApp:taskExtInfo:onSuccess:onFailed:");
+        if (![parameterClass instancesRespondToSelector:parameterSel] || ![preloader respondsToSelector:openSel]) return;
+        id parameter = ((id (*)(id, SEL, NSString *))objc_msgSend)([parameterClass alloc], parameterSel, appName);
+        ((void (*)(id, SEL, id, id, id, id))objc_msgSend)(preloader, openSel, parameter, nil, nil, nil);
+        TweakFixLog(@"[UrlScheme] 打开小程序：%@", appName);
+        return;
+    }
+
+    if ([payload hasPrefix:@"chat="]) {
+        NSString *chatName = TweakFixPercentDecodedString([payload substringFromIndex:5]);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            id contactMgr = TweakFixSchemeService(@"CContactMgr");
+            SEL contactSel = NSSelectorFromString(@"getContactByName:");
+            id contact = (contactMgr && [contactMgr respondsToSelector:contactSel])
+                ? ((id (*)(id, SEL, NSString *))objc_msgSend)(contactMgr, contactSel, chatName)
+                : nil;
+            id msgLogic = TweakFixSchemeService(@"MMMsgLogicManager");
+            UIViewController *top = TweakFixTopViewController();
+            if (!contact || !msgLogic || !top.navigationController) return;
+            SEL pushChatSel = NSSelectorFromString(@"PushOtherBaseMsgControllerByContact:navigationController:animated:");
+            if (![msgLogic respondsToSelector:pushChatSel]) return;
+            ((void (*)(id, SEL, id, UINavigationController *, BOOL))objc_msgSend)(
+                msgLogic, pushChatSel, contact, top.navigationController, YES);
+            TweakFixLog(@"[UrlScheme] 打开聊天：%@", chatName);
+        });
+        return;
+    }
+
+        if ([payload hasPrefix:@"user="]) {
+            // 参数按原始 payload 拆分：URL 中的 & 必须 percent-escape，解码放在 value 上，避免 attach URL 被截断
+            NSArray *pairs = [payload componentsSeparatedByString:@"&"];
+            NSString *usersRaw = nil;
+            NSString *message = nil;
+            NSString *attach = nil;
+            for (NSString *pair in pairs) {
+                NSRange eq = [pair rangeOfString:@"="];
+                if (eq.location == NSNotFound) continue;
+                NSString *key = [pair substringToIndex:eq.location];
+                NSString *value = TweakFixPercentDecodedString([pair substringFromIndex:eq.location + 1]);
+                if ([key isEqualToString:@"user"]) {
+                    usersRaw = value;
+                } else if ([key isEqualToString:@"msg"]) {
+                    message = value;
+                } else if ([key isEqualToString:@"attach"]) {
+                    attach = value;
+                }
+            }
+            NSArray *users = [usersRaw componentsSeparatedByString:@"#"];
+            if (users.count == 0 || (message.length == 0 && attach.length == 0)) return;
+            NSInteger mediaType = TweakFixSchemeMediaTypeForAttach(attach);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [users enumerateObjectsUsingBlock:^(NSString *user, NSUInteger idx, BOOL *stop) {
+                    if (user.length == 0) return;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * idx * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        id contactMgr = TweakFixSchemeService(@"CContactMgr");
+                        SEL contactSel = NSSelectorFromString(@"getContactByName:");
+                        id contact = (contactMgr && [contactMgr respondsToSelector:contactSel])
+                            ? ((id (*)(id, SEL, NSString *))objc_msgSend)(contactMgr, contactSel, user)
+                            : nil;
+                        if (!contact) return;
+
+                        // 有 msg 先发文本
+                        if (message.length > 0) {
+                            TweakFixSendTextMessage(user, message);
+                        }
+                        // 有 attach 再走原有 webhook 的媒体发送链路
+                        if (attach.length > 0) {
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                TweakFixDownloadAndSendMedia(user, mediaType, attach);
+                                TweakFixLog(@"[UrlScheme] 发送媒体 -> %@ (%@%@)", user,
+                                            mediaType == 43 ? @"video" : @"image",
+                                            message.length > 0 ? @"，文本已先行发送" : @"");
+                            });
+                        } else {
+                            TweakFixLog(@"[UrlScheme] 发送消息 -> %@", user);
+                        }
+                    });
+                }];
+            });
+        }
+}
+
+static BOOL (*orig_MicroMessengerHandleOpenURL)(id, SEL, id, NSURL *, NSString *, id) = NULL;
+
+static BOOL TweakFixMicroMessengerHandleOpenURL(id self, SEL _cmd, id application, NSURL *url, NSString *bundleID, id annotation) {
+    BOOL result = orig_MicroMessengerHandleOpenURL
+        ? orig_MicroMessengerHandleOpenURL(self, _cmd, application, url, bundleID, annotation)
+        : YES;
+    if (OpenUrlSchemeEnabled()) {
+        @try {
+            TweakFixHandleUrlSchemeAction(url);
+        } @catch (NSException *exception) {
+            TweakFixLog(@"[UrlScheme] 处理异常：%@", exception.reason);
+        }
+    }
+    return result;
+}
+
 // 类方法版本（hook 类方法要传元类，同样只挂自己实现的）
 static BOOL ClassImplementsClassMethod(Class cls, SEL sel) {
     if (!cls) {
@@ -2571,7 +4640,7 @@ static OSStatus (*orig_TFSecItemCopyMatching)(CFDictionaryRef, CFTypeRef *) = NU
 static OSStatus (*orig_TFSecItemUpdate)(CFDictionaryRef, CFDictionaryRef) = NULL;
 static OSStatus (*orig_TFSecItemDelete)(CFDictionaryRef) = NULL;
 
-static NSString *TFSharedAccessGroup(void) {
+static NSString *TweakFixSharedAccessGroup(void) {
     if (gTFSharedAccessGroup.length > 0) {
         return gTFSharedAccessGroup;
     }
@@ -2609,8 +4678,8 @@ static NSString *TFSharedAccessGroup(void) {
     return gTFSharedAccessGroup;
 }
 
-static CFDictionaryRef TFCopyQueryWithSharedAccessGroup(CFDictionaryRef query) {
-    NSString *group = TFSharedAccessGroup();
+static CFDictionaryRef TweakFixCopyQueryWithSharedAccessGroup(CFDictionaryRef query) {
+    NSString *group = TweakFixSharedAccessGroup();
     if (!query || group.length == 0) {
         return query;
     }
@@ -2621,39 +4690,39 @@ static CFDictionaryRef TFCopyQueryWithSharedAccessGroup(CFDictionaryRef query) {
     return (CFDictionaryRef)CFRetain((__bridge CFTypeRef)merged);
 }
 
-static OSStatus TFSharedSecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
+static OSStatus TweakFixSharedSecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
     if (!orig_TFSecItemAdd) return errSecParam;
-    CFDictionaryRef patched = TFCopyQueryWithSharedAccessGroup(attributes);
+    CFDictionaryRef patched = TweakFixCopyQueryWithSharedAccessGroup(attributes);
     OSStatus status = orig_TFSecItemAdd(patched, result);
     if (patched != attributes) CFRelease(patched);
     return status;
 }
 
-static OSStatus TFSharedSecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
+static OSStatus TweakFixSharedSecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
     if (!orig_TFSecItemCopyMatching) return errSecParam;
-    CFDictionaryRef patched = TFCopyQueryWithSharedAccessGroup(query);
+    CFDictionaryRef patched = TweakFixCopyQueryWithSharedAccessGroup(query);
     OSStatus status = orig_TFSecItemCopyMatching(patched, result);
     if (patched != query) CFRelease(patched);
     return status;
 }
 
-static OSStatus TFSharedSecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) {
+static OSStatus TweakFixSharedSecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) {
     if (!orig_TFSecItemUpdate) return errSecParam;
-    CFDictionaryRef patched = TFCopyQueryWithSharedAccessGroup(query);
+    CFDictionaryRef patched = TweakFixCopyQueryWithSharedAccessGroup(query);
     OSStatus status = orig_TFSecItemUpdate(patched, attributesToUpdate);
     if (patched != query) CFRelease(patched);
     return status;
 }
 
-static OSStatus TFSharedSecItemDelete(CFDictionaryRef query) {
+static OSStatus TweakFixSharedSecItemDelete(CFDictionaryRef query) {
     if (!orig_TFSecItemDelete) return errSecParam;
-    CFDictionaryRef patched = TFCopyQueryWithSharedAccessGroup(query);
+    CFDictionaryRef patched = TweakFixCopyQueryWithSharedAccessGroup(query);
     OSStatus status = orig_TFSecItemDelete(patched);
     if (patched != query) CFRelease(patched);
     return status;
 }
 
-static NSString *TFSharedAppGroupPath(void) {
+static NSString *TweakFixSharedAppGroupPath(void) {
     if (gTFSharedAppGroupPath.length > 0) {
         return gTFSharedAppGroupPath;
     }
@@ -2685,7 +4754,7 @@ static NSString *TFSharedAppGroupPath(void) {
     return gTFSharedAppGroupPath;
 }
 
-static BOOL TFEnsureDirectoryAtPath(NSString *path) {
+static BOOL TweakFixEnsureDirectoryAtPath(NSString *path) {
     if (path.length == 0) return NO;
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL isDir = NO;
@@ -2697,20 +4766,20 @@ static BOOL TFEnsureDirectoryAtPath(NSString *path) {
 }
 
 static NSURL *(*orig_TFContainerURLForGroup)(id, SEL, NSString *) = NULL;
-static NSURL *TFSharedContainerURLForGroup(id self, SEL _cmd, NSString *identifier) {
+static NSURL *TweakFixSharedContainerURLForGroup(id self, SEL _cmd, NSString *identifier) {
     if (!orig_TFContainerURLForGroup) return nil;
-    NSString *path = TFSharedAppGroupPath();
-    if (path.length > 0 && TFEnsureDirectoryAtPath(path)) {
+    NSString *path = TweakFixSharedAppGroupPath();
+    if (path.length > 0 && TweakFixEnsureDirectoryAtPath(path)) {
         return [NSURL fileURLWithPath:path isDirectory:YES];
     }
     return orig_TFContainerURLForGroup(self, _cmd, identifier);
 }
 
 static id (*orig_TFUserDefaultsInitWithSuite)(id, SEL, NSString *, NSURL *) = NULL;
-static id TFSharedUserDefaultsInitWithSuite(id self, SEL _cmd, NSString *suiteName, NSURL *container) {
+static id TweakFixSharedUserDefaultsInitWithSuite(id self, SEL _cmd, NSString *suiteName, NSURL *container) {
     if (!orig_TFUserDefaultsInitWithSuite) return nil;
-    NSString *path = TFSharedAppGroupPath();
-    if ([suiteName hasPrefix:@"group"] && path.length > 0 && TFEnsureDirectoryAtPath(path)) {
+    NSString *path = TweakFixSharedAppGroupPath();
+    if ([suiteName hasPrefix:@"group"] && path.length > 0 && TweakFixEnsureDirectoryAtPath(path)) {
         NSURL *sharedURL = [NSURL fileURLWithPath:path isDirectory:YES];
         return orig_TFUserDefaultsInitWithSuite(self, _cmd, suiteName, sharedURL);
     }
@@ -2718,7 +4787,7 @@ static id TFSharedUserDefaultsInitWithSuite(id self, SEL _cmd, NSString *suiteNa
 }
 
 static id (*orig_TFCKEntitlementsInit)(id, SEL, NSDictionary *) = NULL;
-static id TFSharedCKEntitlementsInit(id self, SEL _cmd, NSDictionary *entitlementsDict) {
+static id TweakFixSharedCKEntitlementsInit(id self, SEL _cmd, NSDictionary *entitlementsDict) {
     if (!orig_TFCKEntitlementsInit) return nil;
     NSMutableDictionary *merged = [entitlementsDict mutableCopy] ?: [NSMutableDictionary dictionary];
     if (!merged[@"com.apple.developer.icloud-container-environment"]) {
@@ -2730,37 +4799,37 @@ static id TFSharedCKEntitlementsInit(id self, SEL _cmd, NSDictionary *entitlemen
     return orig_TFCKEntitlementsInit(self, _cmd, merged);
 }
 
-static void TFInstallPluginsInjectCompatHooks(void) {
+static void TweakFixInstallPluginsInjectCompatHooks(void) {
     if (gTFSharedBridgeInstalled) return;
     // 探测必须在 hook 之前完成，否则 wrapper 内调用会被自己拦住形成递归
-    TFSharedAccessGroup();
-    TFSharedAppGroupPath();
+    TweakFixSharedAccessGroup();
+    TweakFixSharedAppGroupPath();
     gTFSharedBridgeInstalled = YES;
 
     void *secAdd = MSFindSymbol(NULL, "_SecItemAdd");
     void *secCopy = MSFindSymbol(NULL, "_SecItemCopyMatching");
     void *secUpdate = MSFindSymbol(NULL, "_SecItemUpdate");
     void *secDelete = MSFindSymbol(NULL, "_SecItemDelete");
-    if (secAdd)  MSHookFunction(secAdd,  (void *)TFSharedSecItemAdd,         (void **)&orig_TFSecItemAdd);
-    if (secCopy) MSHookFunction(secCopy, (void *)TFSharedSecItemCopyMatching,(void **)&orig_TFSecItemCopyMatching);
-    if (secUpdate) MSHookFunction(secUpdate, (void *)TFSharedSecItemUpdate,  (void **)&orig_TFSecItemUpdate);
-    if (secDelete) MSHookFunction(secDelete, (void *)TFSharedSecItemDelete,  (void **)&orig_TFSecItemDelete);
+    if (secAdd)  MSHookFunction(secAdd,  (void *)TweakFixSharedSecItemAdd,         (void **)&orig_TFSecItemAdd);
+    if (secCopy) MSHookFunction(secCopy, (void *)TweakFixSharedSecItemCopyMatching,(void **)&orig_TFSecItemCopyMatching);
+    if (secUpdate) MSHookFunction(secUpdate, (void *)TweakFixSharedSecItemUpdate,  (void **)&orig_TFSecItemUpdate);
+    if (secDelete) MSHookFunction(secDelete, (void *)TweakFixSharedSecItemDelete,  (void **)&orig_TFSecItemDelete);
 
     SEL containerSel = NSSelectorFromString(@"containerURLForSecurityApplicationGroupIdentifier:");
     if (ClassImplementsMethod([NSFileManager class], containerSel)) {
         MSHookMessageEx([NSFileManager class], containerSel,
-                        (IMP)&TFSharedContainerURLForGroup, (IMP *)&orig_TFContainerURLForGroup);
+                        (IMP)&TweakFixSharedContainerURLForGroup, (IMP *)&orig_TFContainerURLForGroup);
     }
     SEL suiteSel = NSSelectorFromString(@"_initWithSuiteName:container:");
     if (ClassImplementsMethod([NSUserDefaults class], suiteSel)) {
         MSHookMessageEx([NSUserDefaults class], suiteSel,
-                        (IMP)&TFSharedUserDefaultsInitWithSuite, (IMP *)&orig_TFUserDefaultsInitWithSuite);
+                        (IMP)&TweakFixSharedUserDefaultsInitWithSuite, (IMP *)&orig_TFUserDefaultsInitWithSuite);
     }
     Class ckEntitlements = objc_getClass("CKEntitlements");
     SEL ckEntSel = NSSelectorFromString(@"initWithEntitlementsDict:");
     if (ckEntitlements && ClassImplementsMethod(ckEntitlements, ckEntSel)) {
         MSHookMessageEx(ckEntitlements, ckEntSel,
-                        (IMP)&TFSharedCKEntitlementsInit, (IMP *)&orig_TFCKEntitlementsInit);
+                        (IMP)&TweakFixSharedCKEntitlementsInit, (IMP *)&orig_TFCKEntitlementsInit);
     }
 }
 #endif
@@ -2802,11 +4871,11 @@ static void ApplyPlainBackButton(UIViewController *vc);
 
 static void PresentSubPage(UIViewController *host, UIViewController *page) {
     if (!host || !page) {
-        TFLog(@"[APIBlocker] 二级页面创建失败（host=%@）", host ? @"ok" : @"nil");
+        TweakFixLog(@"[TweakFix] 二级页面创建失败（host=%@）", host ? @"ok" : @"nil");
         return;
     }
     ApplyPlainBackButton(host);
-    TFLog(@"[APIBlocker] 打开二级页面：%@（from %@）",
+    TweakFixLog(@"[TweakFix] 打开二级页面：%@（from %@）",
           NSStringFromClass(page.class),
           NSStringFromClass(host.class));
     if (host.navigationController) {
@@ -2833,7 +4902,7 @@ static void ApplyPlainBackButton(UIViewController *vc) {
             nav.navigationBar.tintColor = UIColor.labelColor;
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 设置返回按钮失败：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 设置返回按钮失败：%@", exception.reason);
     }
 }
 
@@ -2916,13 +4985,13 @@ static void InjectLegacyTopCells(id response) {
                 }
             }
             if (exists) {
-                TFLog(@"[APIBlocker] 服务端已下发“%@”入口，无需补", title);
+                TweakFixLog(@"[TweakFix] 服务端已下发“%@”入口，无需补", title);
                 continue;
             }
             id cell = MakeTopCell(cells, title, marker);
             if (cell) {
                 [cells addObject:cell];
-                TFLog(@"[APIBlocker] 已补回入口：%@（首页入口共 %lu 项）", title, (unsigned long)cells.count);
+                TweakFixLog(@"[TweakFix] 已补回入口：%@（首页入口共 %lu 项）", title, (unsigned long)cells.count);
             }
         }
 
@@ -2932,14 +5001,14 @@ static void InjectLegacyTopCells(id response) {
             id storeList = [response valueForKey:@"cardHomePageStoreList"];
             if (storeList) {
                 [response setValue:nil forKey:@"cardHomePageStoreList"];
-                TFLog(@"[APIBlocker] 已移除首页多余的卡券区块");
+                TweakFixLog(@"[TweakFix] 已移除首页多余的卡券区块");
             }
         } @catch (NSException *exception) {
-            TFLog(@"[APIBlocker] 移除卡券区块失败：%@", exception.reason);
+            TweakFixLog(@"[TweakFix] 移除卡券区块失败：%@", exception.reason);
         }
     } @catch (NSException *exception) {
         g_legacyInjectionDisabled = YES;
-        TFLog(@"[APIBlocker] 补入口失败，已停用自动补位：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 补入口失败，已停用自动补位：%@", exception.reason);
     }
 }
 
@@ -2958,16 +5027,16 @@ static NSString *FileSizeString(unsigned long long size) {
     return [NSString stringWithFormat:@"%llu B", size];
 }
 
-@interface APIBlockerPlistEditorViewController : UIViewController
+@interface TweakFixPlistEditorViewController : UIViewController
 - (instancetype)initWithPath:(NSString *)path;
 - (instancetype)initWithPath:(NSString *)path plainText:(BOOL)plainText;
 @end
 
-@interface APIBlockerFileBrowserViewController : UITableViewController
+@interface TweakFixFileBrowserViewController : UITableViewController
 - (instancetype)initWithPath:(NSString *)path;
 @end
 
-@implementation APIBlockerFileBrowserViewController {
+@implementation TweakFixFileBrowserViewController {
     NSString *_path;
     NSMutableArray<NSString *> *_entries; // 目录在前，文件在后
 }
@@ -3064,12 +5133,12 @@ static NSString *FileSizeString(unsigned long long size) {
     BOOL isDir = NO;
     [fm fileExistsAtPath:full isDirectory:&isDir];
     if (isDir) {
-        APIBlockerFileBrowserViewController *sub = [[APIBlockerFileBrowserViewController alloc] initWithPath:full];
+        TweakFixFileBrowserViewController *sub = [[TweakFixFileBrowserViewController alloc] initWithPath:full];
         [self.navigationController pushViewController:sub animated:YES];
         return;
     }
     if ([name.pathExtension.lowercaseString isEqualToString:@"plist"]) {
-        APIBlockerPlistEditorViewController *editor = [[APIBlockerPlistEditorViewController alloc] initWithPath:full];
+        TweakFixPlistEditorViewController *editor = [[TweakFixPlistEditorViewController alloc] initWithPath:full];
         [self.navigationController pushViewController:editor animated:YES];
         return;
     }
@@ -3077,7 +5146,7 @@ static NSString *FileSizeString(unsigned long long size) {
     NSString *ext = name.pathExtension.lowercaseString;
     NSArray<NSString *> *textExtensions = @[ @"log", @"txt", @"json", @"xml", @"strings", @"md", @"conf", @"cfg", @"ini", @"html", @"js", @"css" ];
     if ([textExtensions containsObject:ext]) {
-        APIBlockerPlistEditorViewController *editor = [[APIBlockerPlistEditorViewController alloc] initWithPath:full plainText:YES];
+        TweakFixPlistEditorViewController *editor = [[TweakFixPlistEditorViewController alloc] initWithPath:full plainText:YES];
         [self.navigationController pushViewController:editor animated:YES];
         return;
     }
@@ -3100,7 +5169,7 @@ static NSString *FileSizeString(unsigned long long size) {
 
 // ============ plist 编辑器：文本模式（支持搜索/替换/保存） ============
 
-@implementation APIBlockerPlistEditorViewController {
+@implementation TweakFixPlistEditorViewController {
     NSString *_path;
     UITextView *_textView;
     UITextField *_searchField;
@@ -3451,10 +5520,10 @@ static NSString *FileSizeString(unsigned long long size) {
 
 // ============ 响应内容编辑页 ============
 
-@interface APIBlockerResponseBodyViewController : UIViewController
+@interface TweakFixResponseBodyViewController : UIViewController
 @end
 
-@implementation APIBlockerResponseBodyViewController {
+@implementation TweakFixResponseBodyViewController {
     UITextView *_textView;
 }
 
@@ -3497,10 +5566,10 @@ static NSString *FileSizeString(unsigned long long size) {
 @end
 
 // 群聊白名单选择器：列出当前账号所有群聊（会话 + 通讯录），勾选后只转发这些群
-@interface APIBlockerGroupPickerViewController : UITableViewController <UISearchBarDelegate>
+@interface TweakFixGroupPickerViewController : UITableViewController <UISearchBarDelegate>
 @end
 
-static NSString *ABPickerGroupIdFromObject(id info) {
+static NSString *TweakFixPickerGroupIdFromObject(id info) {
     if ([info isKindOfClass:[NSString class]]) {
         NSString *value = (NSString *)info;
         return IsGroupChatName(value) ? value : nil;
@@ -3509,16 +5578,16 @@ static NSString *ABPickerGroupIdFromObject(id info) {
         return nil;
     }
     // MMSessionInfo 的真实字段是 m_nsUserName（sessionId 是旧版本猜的名字）
-    NSString *value = ABGetObject(info, @"m_nsUserName");
+    NSString *value = TweakFixGetObject(info, @"m_nsUserName");
     if (![value isKindOfClass:[NSString class]] || value.length == 0) {
-        value = ABGetObject(info, @"sessionId");
+        value = TweakFixGetObject(info, @"sessionId");
     }
     if (![value isKindOfClass:[NSString class]] || value.length == 0) {
-        value = ABGetObject(info, @"userName");
+        value = TweakFixGetObject(info, @"userName");
     }
     if (![value isKindOfClass:[NSString class]] || value.length == 0) {
-        id contact = ABGetObject(info, @"m_contact");
-        value = ABGetObject(contact, @"m_nsUsrName");
+        id contact = TweakFixGetObject(info, @"m_contact");
+        value = TweakFixGetObject(contact, @"m_nsUsrName");
     }
     if (![value isKindOfClass:[NSString class]] || !IsGroupChatName(value)) {
         return nil;
@@ -3526,7 +5595,7 @@ static NSString *ABPickerGroupIdFromObject(id info) {
     return value;
 }
 
-@implementation APIBlockerGroupPickerViewController {
+@implementation TweakFixGroupPickerViewController {
     NSMutableArray<NSDictionary *> *_groups;
     NSMutableArray<NSDictionary *> *_filtered;
     NSMutableSet<NSString *> *_selected;
@@ -3560,7 +5629,7 @@ static NSString *ABPickerGroupIdFromObject(id info) {
 
 - (void)donePressed {
     SetForwardGroupWhitelist(_selected.allObjects);
-    TFLog(@"[Forward] 群白名单已保存：%lu 个", (unsigned long)_selected.count);
+    TweakFixLog(@"[Forward] 群白名单已保存：%lu 个", (unsigned long)_selected.count);
     [self.navigationController popViewControllerAnimated:YES];
 }
 
@@ -3568,14 +5637,14 @@ static NSString *ABPickerGroupIdFromObject(id info) {
 - (void)loadGroups {
     NSMutableSet<NSString *> *chatIds = [NSMutableSet set];
 
-    id sessionMgr = ABService(@"MMNewSessionMgr");
+    id sessionMgr = TweakFixService(@"MMNewSessionMgr");
     if (sessionMgr) {
         SEL listSel = NSSelectorFromString(@"GetSessionInfoList");
         if ([sessionMgr respondsToSelector:listSel]) {
             id list = ((id (*)(id, SEL))objc_msgSend)(sessionMgr, listSel);
             if ([list isKindOfClass:[NSArray class]]) {
                 for (id info in (NSArray *)list) {
-                    NSString *chatId = ABPickerGroupIdFromObject(info);
+                    NSString *chatId = TweakFixPickerGroupIdFromObject(info);
                     if (chatId) {
                         [chatIds addObject:chatId];
                     }
@@ -3594,11 +5663,11 @@ static NSString *ABPickerGroupIdFromObject(id info) {
                 NSString *chatId = nil;
                 if ([sessionMgr respondsToSelector:indexSel]) {
                     id info = ((id (*)(id, SEL, unsigned int))objc_msgSend)(sessionMgr, indexSel, i);
-                    chatId = ABPickerGroupIdFromObject(info);
+                    chatId = TweakFixPickerGroupIdFromObject(info);
                 }
                 if (!chatId && [sessionMgr respondsToSelector:nameSel]) {
                     id name = ((id (*)(id, SEL, unsigned int))objc_msgSend)(sessionMgr, nameSel, i);
-                    chatId = ABPickerGroupIdFromObject(name);
+                    chatId = TweakFixPickerGroupIdFromObject(name);
                 }
                 if (chatId) {
                     [chatIds addObject:chatId];
@@ -3608,7 +5677,7 @@ static NSString *ABPickerGroupIdFromObject(id info) {
     }
 
     // 通讯录里的全部群（含从没打开过会话的群）
-    id contactMgr = ABService(@"CContactMgr");
+    id contactMgr = TweakFixService(@"CContactMgr");
     if (contactMgr) {
         for (NSString *selName in @[ @"getAllContactUserName", @"getAllContactUserNameFromCache" ]) {
             SEL sel = NSSelectorFromString(selName);
@@ -3616,7 +5685,7 @@ static NSString *ABPickerGroupIdFromObject(id info) {
                 id list = ((id (*)(id, SEL))objc_msgSend)(contactMgr, sel);
                 if ([list isKindOfClass:[NSArray class]]) {
                     for (id item in (NSArray *)list) {
-                        NSString *chatId = ABPickerGroupIdFromObject(item);
+                        NSString *chatId = TweakFixPickerGroupIdFromObject(item);
                         if (chatId) {
                             [chatIds addObject:chatId];
                         }
@@ -3631,12 +5700,12 @@ static NSString *ABPickerGroupIdFromObject(id info) {
         NSString *name = nil;
         if (contactMgr && [contactMgr respondsToSelector:contactSel]) {
             id contact = ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, contactSel, chatId);
-            name = ABGetObject(contact, @"m_nsRemark");
+            name = TweakFixGetObject(contact, @"m_nsRemark");
             if (![name isKindOfClass:[NSString class]] || name.length == 0) {
-                name = ABGetObject(contact, @"m_nsNickName");
+                name = TweakFixGetObject(contact, @"m_nsNickName");
             }
             if ((![name isKindOfClass:[NSString class]] || name.length == 0)) {
-                name = ABGetObject(contact, @"chatRoomTopic");
+                name = TweakFixGetObject(contact, @"chatRoomTopic");
             }
         }
         if (![name isKindOfClass:[NSString class]] || name.length == 0) {
@@ -3649,7 +5718,7 @@ static NSString *ABPickerGroupIdFromObject(id info) {
         return [a[@"name"] localizedCompare:b[@"name"]];
     }];
     _filtered = [_groups mutableCopy];
-    TFLog(@"[Forward] 群列表：%lu 个（会话+通讯录）", (unsigned long)_groups.count);
+    TweakFixLog(@"[Forward] 群列表：%lu 个（会话+通讯录）", (unsigned long)_groups.count);
 }
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
@@ -3731,46 +5800,46 @@ static NSString *ABPickerGroupIdFromObject(id info) {
 @end
 
 // 设置页分区
-typedef NS_ENUM(NSInteger, APIBlockerSection) {
-    APIBlockerSectionMaster      = 0, // 总开关
-    APIBlockerSectionInterface   = 1, // 界面（恢复旧版卡包）
-    APIBlockerSectionCallKit     = 2, // 语音来电（强制 CallKit）
-    APIBlockerSectionChat        = 3, // 聊天显示（屏蔽拍一拍 / 群待办）
-    APIBlockerSectionResponse    = 4, // 拦截响应
-    APIBlockerSectionBrowser     = 5, // 浏览器
-    APIBlockerSectionFileManager = 6, // 文件管理
-    APIBlockerSectionForward     = 7, // 消息转发 / 本地发送 API
-    APIBlockerSectionURLs        = 8, // 拦截 URL
-    APIBlockerSectionCount       = 9,
+typedef NS_ENUM(NSInteger, TweakFixSection) {
+    TweakFixSectionMaster      = 0, // 总开关
+    TweakFixSectionInterface   = 1, // 界面（恢复旧版卡包）
+    TweakFixSectionCallKit     = 2, // 语音来电（强制 CallKit）
+    TweakFixSectionChat        = 3, // 聊天显示（屏蔽拍一拍 / 群待办）
+    TweakFixSectionResponse    = 4, // 拦截响应
+    TweakFixSectionBrowser     = 5, // 浏览器
+    TweakFixSectionFileManager = 6, // 文件管理
+    TweakFixSectionForward     = 7, // 消息转发 / 本地发送 API
+    TweakFixSectionURLs        = 8, // 拦截 URL
+    TweakFixSectionCount       = 9,
 };
 
 // 二级菜单标题（一级菜单的分类名）
-%group ABLogicCapture
+%group TweakFixLogicCapture
 %hook BaseMsgContentLogicController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    gABLastLogicController = self;
+    gTweakFixLastLogicController = self;
 }
 %end
 
 %hook BypMsgContentLogicController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    gABLastLogicController = self;
+    gTweakFixLastLogicController = self;
 }
 %end
 %end
 
-static NSString *ABForwardSectionTitle(NSInteger section) {
+static NSString *TweakFixForwardSectionTitle(NSInteger section) {
     switch (section) {
-        case APIBlockerSectionInterface:   return @"界面";
-        case APIBlockerSectionCallKit:     return @"语音来电";
-        case APIBlockerSectionChat:        return @"聊天显示";
-        case APIBlockerSectionResponse:    return @"拦截响应";
-        case APIBlockerSectionBrowser:     return @"浏览器";
-        case APIBlockerSectionFileManager: return @"文件管理";
-        case APIBlockerSectionForward:     return @"消息转发 / 本地 API";
-        case APIBlockerSectionURLs:        return @"拦截 URL";
+        case TweakFixSectionInterface:   return @"界面";
+        case TweakFixSectionCallKit:     return @"语音来电";
+        case TweakFixSectionChat:        return @"聊天显示";
+        case TweakFixSectionResponse:    return @"拦截响应";
+        case TweakFixSectionBrowser:     return @"浏览器";
+        case TweakFixSectionFileManager: return @"文件管理";
+        case TweakFixSectionForward:     return @"消息转发";
+        case TweakFixSectionURLs:        return @"拦截 URL";
         default:                           return @"请求拦截";
     }
 }
@@ -3778,12 +5847,12 @@ static NSString *ABForwardSectionTitle(NSInteger section) {
 // 卡片背景只放在 backgroundView，不插入 contentView。
 // 这样 textLabel/detailTextLabel、系统箭头、UISwitch 仍使用系统原生布局，
 // 不会被自定义容器裁剪或遮挡。
-@interface ABInsetCardBackgroundView : UIView
+@interface TweakFixInsetCardBackgroundView : UIView
 @property (nonatomic, assign) UIEdgeInsets cardInsets;
 @property (nonatomic, strong) UIView *separatorView;
 @end
 
-@implementation ABInsetCardBackgroundView
+@implementation TweakFixInsetCardBackgroundView
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
@@ -3813,16 +5882,16 @@ static NSString *ABForwardSectionTitle(NSInteger section) {
 @end
 
 // 设置页：微信->我->插件->请求拦截
-@interface APIBlockerSettingsViewController : UITableViewController
+@interface TweakFixSettingsViewController : UITableViewController
 - (instancetype)initWithDisplaySection:(NSInteger)section;
 @end
 
-@implementation APIBlockerSettingsViewController {
+@implementation TweakFixSettingsViewController {
     NSMutableArray *_urls;
     NSInteger _displaySection; // <0 表示一级菜单；>=0 只显示该分区
 }
-static char kABNavTranslucentKey;
-static UIColor *ABCardColor(void) {
+static char kTweakFixNavTranslucentKey;
+static UIColor *TweakFixCardColor(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
         if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) {
             return [UIColor colorWithWhite:28.0/255.0 alpha:1.0];
@@ -3831,7 +5900,7 @@ static UIColor *ABCardColor(void) {
     }];
 }
 
-static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIndexPath *indexPath) {
+static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIndexPath *indexPath) {
     if (!cell || !indexPath) return;
 
     NSInteger rowCount = [tableView numberOfRowsInSection:indexPath.section];
@@ -3848,9 +5917,9 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
     cell.contentView.layer.cornerRadius = 0;
     cell.contentView.layer.masksToBounds = NO;
 
-    ABInsetCardBackgroundView *background = [[ABInsetCardBackgroundView alloc] initWithFrame:cell.bounds];
+    TweakFixInsetCardBackgroundView *background = [[TweakFixInsetCardBackgroundView alloc] initWithFrame:cell.bounds];
     UIView *card = [[UIView alloc] initWithFrame:CGRectZero];
-    card.backgroundColor = ABCardColor();
+    card.backgroundColor = TweakFixCardColor();
     card.layer.cornerRadius = radius;
     if (@available(iOS 11.0, *)) {
         card.layer.maskedCorners = mask;
@@ -3871,7 +5940,7 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
     }
     cell.backgroundView = background;
 
-    ABInsetCardBackgroundView *selected = [[ABInsetCardBackgroundView alloc] initWithFrame:cell.bounds];
+    TweakFixInsetCardBackgroundView *selected = [[TweakFixInsetCardBackgroundView alloc] initWithFrame:cell.bounds];
     UIView *selectedCard = [[UIView alloc] initWithFrame:CGRectZero];
     selectedCard.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.12];
     selectedCard.layer.cornerRadius = radius;
@@ -3908,10 +5977,10 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = _displaySection >= 0 ? ABForwardSectionTitle(_displaySection) : @"请求拦截";
+    self.title = _displaySection >= 0 ? TweakFixForwardSectionTitle(_displaySection) : @"请求拦截";
     // 右上角“圆圈感叹号”：点击弹出全部设置说明
     UIImage *infoIcon = [UIImage systemImageNamed:@"info.circle"];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:infoIcon style:UIBarButtonItemStylePlain target:self action:@selector(ABShowHelp)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:infoIcon style:UIBarButtonItemStylePlain target:self action:@selector(TweakFixShowHelp)];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     id stored = [defaults objectForKey:kURLsKey];
     if (stored == nil) {
@@ -3936,7 +6005,7 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
     self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
 
     // 尽早应用导航栏与页面配色（push 动画一开始就生效，避免进入时顶部先闪默认色再变）
-    [self ABApplyNavStyle];
+    [self TweakFixApplyNavStyle];
     // 页面背景动态色（日间 238,238,238 / 夜间 24,24,24，参照参考图），顶部区域先铺好
     self.tableView.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
         if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) {
@@ -3949,7 +6018,7 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
 
 // 应用导航栏配色（不透明遮挡滚动内容；日间 238 / 夜间 17，参照参考图），push 动画与 appear 都调用
 // 用 UINavigationBarAppearance 而非改 translucent，避免在 push 转场动画中触发导航栏大幅重绘（顶部错位黑条）
-- (void)ABApplyNavStyle {
+- (void)TweakFixApplyNavStyle {
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (!bar) return;
     UIColor *navBg = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
@@ -3969,8 +6038,8 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
         // 兼容低版本设置 barTintColor（部分微信容器仍读取 barTintColor）
         bar.barTintColor = navBg;
     } else {
-        if (!objc_getAssociatedObject(self, &kABNavTranslucentKey)) {
-            objc_setAssociatedObject(self, &kABNavTranslucentKey, @(bar.translucent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!objc_getAssociatedObject(self, &kTweakFixNavTranslucentKey)) {
+            objc_setAssociatedObject(self, &kTweakFixNavTranslucentKey, @(bar.translucent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         bar.translucent = NO;
         bar.barTintColor = navBg;
@@ -3979,7 +6048,7 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self ABApplyNavStyle];
+    [self TweakFixApplyNavStyle];
     [self.tableView reloadData];
 }
 
@@ -3987,7 +6056,7 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
     // 还原导航栏，避免影响微信其它页面
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (bar) {
-        NSNumber *orig = objc_getAssociatedObject(self, &kABNavTranslucentKey);
+        NSNumber *orig = objc_getAssociatedObject(self, &kTweakFixNavTranslucentKey);
         if (orig) bar.translucent = orig.boolValue;
         if (@available(iOS 13.0, *)) {
             // 还原为默认透明外观（微信自身的导航栏会再覆盖），避免我们的配色残留
@@ -4012,32 +6081,32 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
         return groups;
     }
     switch (_displaySection) {
-        case APIBlockerSectionMaster:
+        case TweakFixSectionMaster:
             return @[@[@0]];
-        case APIBlockerSectionInterface:
+        case TweakFixSectionInterface:
             return @[
                 @[@0, @1],               // 卡包
                 @[@2, @3],               // 支付与订阅号
                 @[@4, @5, @6, @7, @8, @9], // 已读
                 @[@10, @11, @12, @13, @14, @15], // 底栏与界面
             ];
-        case APIBlockerSectionCallKit:
-            return @[@[@0, @1, @2, @3]];  // 系统来电
-        case APIBlockerSectionChat:
-            return @[@[@0, @1]];          // 群聊显示
-        case APIBlockerSectionResponse:
+        case TweakFixSectionCallKit:
+            return @[@[@0, @1, @2, @3, @4], @[@5, @6, @7]];  // 系统来电 / 勿扰模式
+        case TweakFixSectionChat:
+            return @[@[@0, @1], @[@2, @3], @[@4], @[@5, @6]]; // 群聊显示 / 通讯录 / 其他 / 拦截撤回
+        case TweakFixSectionResponse:
             return @[@[@0, @1]];          // 拦截响应
-        case APIBlockerSectionBrowser:
+        case TweakFixSectionBrowser:
             return @[@[@0]];              // 浏览器
-        case APIBlockerSectionFileManager:
+        case TweakFixSectionFileManager:
             return @[@[@0, @1, @2]];      // 文件与日志
-        case APIBlockerSectionForward:
+        case TweakFixSectionForward:
             return @[
                 @[@0, @1, @2, @3],        // 消息转发
                 @[@4, @5, @6, @7, @8, @9], // 本地 API
                 @[@10],                   // 后台
             ];
-        case APIBlockerSectionURLs: {
+        case TweakFixSectionURLs: {
             NSMutableArray *rows = [NSMutableArray array];
             for (NSInteger i = 0; i <= _urls.count; i++) {
                 [rows addObject:@(i)];
@@ -4054,15 +6123,15 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
         return @[@"总开关", @"功能", @"工具", @"数据与规则"];
     }
     switch (_displaySection) {
-        case APIBlockerSectionMaster:      return @[@"总开关"];
-        case APIBlockerSectionInterface:   return @[@"卡包", @"支付与订阅号", @"已读", @"底栏与界面"];
-        case APIBlockerSectionCallKit:     return @[@"系统来电"];
-        case APIBlockerSectionChat:        return @[@"群聊显示"];
-        case APIBlockerSectionResponse:    return @[@"拦截响应"];
-        case APIBlockerSectionBrowser:     return @[@"浏览器"];
-        case APIBlockerSectionFileManager: return @[@"文件与日志"];
-        case APIBlockerSectionForward:     return @[@"消息转发", @"本地 API", @"后台"];
-        case APIBlockerSectionURLs:        return @[@"规则列表"];
+        case TweakFixSectionMaster:      return @[@"总开关"];
+        case TweakFixSectionInterface:   return @[@"卡包", @"支付与订阅号", @"已读", @"底栏与界面"];
+        case TweakFixSectionCallKit:     return @[@"系统来电", @"勿扰模式"];
+        case TweakFixSectionChat:        return @[@"群聊显示", @"通讯录", @"其他", @"拦截撤回"];
+        case TweakFixSectionResponse:    return @[@"拦截响应"];
+        case TweakFixSectionBrowser:     return @[@"浏览器"];
+        case TweakFixSectionFileManager: return @[@"文件与日志"];
+        case TweakFixSectionForward:     return @[@"消息转发", @"本地 API", @"后台"];
+        case TweakFixSectionURLs:        return @[@"规则列表"];
         default:                           return @[@""];
     }
 }
@@ -4113,7 +6182,7 @@ static void ABApplyCardStyle(UITableView *tableView, UITableViewCell *cell, NSIn
 }
 
 // 全部设置说明（原来显示在各分区 footer，现集中到右上角感叹号弹出）
-static NSString *ABPluginHelpText(void) {
+static NSString *TweakFixPluginHelpText(void) {
     return @"【总开关】\n关闭后插件不再拦截任何请求\n\n"
     @"【界面】\n"
     @"· 旧版卡包：微信把“卡包”热更新成了“小店与卡包”，开启后点击卡包回到旧版卡包首页（优惠券/会员卡/交通卡/票证）。\n"
@@ -4125,33 +6194,38 @@ static NSString *ABPluginHelpText(void) {
     @"· 提示文本：自定义已读完成提示的文字。\n"
     @"· 进入自动已读：进入公众号列表页自动一键已读；2 小时内重复进入不再自动已读，手动长按/双击不受限。\n"
     @"· 主页一键已读：消息列表页底部“微信”tab 向上拖动，已读全部会话并清除所有数字（底部气泡与各消息行气泡同步爆炸）。\n"
-    @"· 上滑灵敏度：触发主页一键已读所需的上滑速度阈值，50~800，越小越灵敏。\n\n"
+    @"· 上滑灵敏度：触发主页一键已读所需的上滑速度阈值，50~800，越小越灵敏。\n"
+    @"· 开启 Spotlight：把微信联系人索引到系统桌面 Spotlight，可在桌面搜索中直接搜到联系人。首次开启需等待系统 Spotlight 建索引；支持备注、昵称、拼音搜索，点击搜索结果进入聊天。\n\n"
     @"【语音来电】\n"
-    @"微信在部分设备上用 LiveCommunicationKit（App 内顶部浮窗）接来电。开启“强制系统来电”后，语音/视频来电在系统电话界面显示。“微信音频/微信视频”那行来自 CXProviderConfiguration.localizedName，图标来自 iconTemplateImageData。\n\n"
+    @"微信在部分设备上用 LiveCommunicationKit（App 内顶部浮窗）接来电。开启“强制系统来电”后，语音/视频来电在系统电话界面显示。“微信音频/微信视频”那行来自 CXProviderConfiguration.localizedName，图标来自 iconTemplateImageData。开启“忽略二次确认”后，从系统来电回拨微信时不再显示“语音通话”确认弹窗，直接继续拨号。\n\n"
+    @"【勿扰模式】\n"
+    @"开启后自动拒接微信语音/视频来电，可配置自动回复文本。拒接方式中的“用户占线/用户忙”为尽力模式，底层使用系统 CallKit 拒接兜底，不改动微信私有信令。\n\n"
     @"【聊天显示】\n"
     @"全局屏蔽只对群聊生效：群里的拍一拍/群待办不再显示，私聊不受影响。单群可用“聊天信息 → 插件”里的“显示拍一拍/显示群待办”单独放开，单群设置优先于全局。\n\n"
+    @"【拦截撤回】\n"
+    @"开启后拦截微信撤回：对方撤回后你的原消息仍保留，只显示一条撤回提示。自定义提示留空时使用微信默认提示。\n\n"
     @"【拦截响应】\n"
     @"对所有命中的请求生效：选择响应格式即决定 Content-Type；“空响应”返回 200 且不发送任何内容。\n\n"
     @"【浏览器】\n"
     @"开启后内置浏览器标题下不再显示网址（恢复旧版样式）。\n\n"
     @"【文件管理】\n"
     @"浏览当前 App 数据目录，支持编辑 plist 文件。\n\n"
-    @"【消息转发 / 本地 API】\n"
+    @"【消息转发】\n"
     @"· Webhook 地址：收到的消息会以 JSON POST 到该地址；未填写时不转发。\n"
     @"· 转发私聊消息：默认开启。群聊消息只在“群聊白名单”勾选的群里转发。\n"
     @"· 群聊白名单：从当前账号已有群聊（会话 + 通讯录）中勾选，未勾选的群不转发；列表太长可用搜索。\n"
     @"· 本地 API：在 Wi-Fi 下监听本机 IP，外部 POST /send 即可用当前微信号发消息；支持可选密钥校验。\n"
     @"· 本机 IP：默认自动取 Wi-Fi 地址（en0）；若显示不对或关闭 Wi-Fi 后想改地址，可在“本机 IP”一行手动指定。\n"
     @"· 请求体：{\"to\":\"wxid_xxx 或 123@chatroom\",\"type\":\"text/image/video/voice/sticker\",\"content\":\"文字\",\"url\":\"媒体地址\"}。\n"
-    @"  媒体会先下载缓存到 Documents/TweakfixMedia；按后缀分流：.gif 走表情（动图），其余静态图走图片消息；语音走语音消息；视频以 mp4 文件消息发送（可在微信内点开播放）。\n\n"
+    @"  媒体会先下载缓存到 Documents/TweakFixMedia；按后缀分流：.gif 走表情（动图），其余静态图走图片消息；语音走语音消息；视频以 mp4 文件消息发送（可在微信内点开播放）。\n\n"
     @"【拦截 URL】\n"
     @"不含 * 时按前缀匹配（请求地址以该 URL 开头）；含 * 时按泛匹配，例如 https://*.tweak.com 或 https://a.baidu.com/api=*。左滑单条规则可禁用/启用/删除，禁用的规则保留但不参与拦截。\n\n"
     @"";
 }
 
-- (void)ABShowHelp {
+- (void)TweakFixShowHelp {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"设置说明"
-                                                                message:ABPluginHelpText()
+                                                                message:TweakFixPluginHelpText()
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
@@ -4172,7 +6246,7 @@ static NSString *ABPluginHelpText(void) {
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    ABApplyCardStyle(tableView, cell, indexPath);
+    TweakFixApplyCardStyle(tableView, cell, indexPath);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -4186,8 +6260,8 @@ static NSString *ABPluginHelpText(void) {
         nav.preservesSuperviewLayoutMargins = NO;
         nav.layoutMargins = UIEdgeInsetsMake(0, 28, 0, 28);
         static NSString *const names[8] = { @"界面", @"语音来电", @"聊天显示", @"拦截响应",
-                                            @"浏览器", @"文件管理", @"消息转发 / 本地 API", @"拦截 URL" };
-        static NSString *const subs[8]  = { @"卡包 / 已读 / 底栏", @"强制系统来电", @"拍一拍 / 群待办", @"响应格式与内容",
+                                            @"浏览器", @"文件管理", @"消息转发", @"拦截 URL" };
+        static NSString *const subs[8]  = { @"卡包 / 已读 / 底栏", @"强制系统来电", @"拍一拍 / 群待办 / 拦截撤回", @"响应格式与内容",
                                             @"隐藏内置浏览器网址", @"目录浏览与日志", @"Webhook、白名单、/send", @"前缀 / 泛匹配规则" };
         NSInteger idx = MIN(MAX(row - 1, 0), 7);
         nav.textLabel.text = names[idx];
@@ -4206,15 +6280,15 @@ static NSString *ABPluginHelpText(void) {
     // 内容左右向中间缩进（参照参考图：cell 内容左起点约 30pt）
     cell.preservesSuperviewLayoutMargins = NO;
     cell.layoutMargins = UIEdgeInsetsMake(0, 28, 0, 28);
-    if (sec == APIBlockerSectionMaster) {
+    if (sec == TweakFixSectionMaster) {
         cell.textLabel.text = @"总开关";
         cell.detailTextLabel.text = nil;
         UISwitch *sw = [[UISwitch alloc] init];
-        sw.on = APIBlockerEnabled();
+        sw.on = TweakFixEnabled();
         [sw addTarget:self action:@selector(masterSwitchChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    } else if (sec == APIBlockerSectionInterface) {
+    } else if (sec == TweakFixSectionInterface) {
         cell.accessoryView = nil;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         if (row == 0) {
@@ -4357,7 +6431,7 @@ static NSString *ABPluginHelpText(void) {
             cell.textLabel.textColor = UIColor.labelColor;
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld pt（0~80）", (long)TabBarOffsetValue()];
         }
-    } else if (sec == APIBlockerSectionCallKit) {
+    } else if (sec == TweakFixSectionCallKit) {
         cell.textLabel.textColor = UIColor.labelColor;
         cell.accessoryView = nil;
         if (row == 0) {
@@ -4383,7 +6457,7 @@ static NSString *ABPluginHelpText(void) {
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"自定义来电名称";
             cell.detailTextLabel.text = CallKitCustomName() ?: @"未设置（点击修改，留空即取消）";
-        } else {
+        } else if (row == 3) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"隐藏来电图标";
@@ -4392,26 +6466,87 @@ static NSString *ABPluginHelpText(void) {
             sw.on = CallKitHideIconEnabled();
             [sw addTarget:self action:@selector(callKitHideIconSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
+        } else if (row == 4) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"忽略二次确认";
+            cell.detailTextLabel.text = @"系统来电回拨微信时，不再弹语音通话确认";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = IgnoreCallKitReconfirmEnabled();
+            [sw addTarget:self action:@selector(ignoreCallKitReconfirmSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (row == 5) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"勿扰模式";
+            cell.detailTextLabel.text = @"开启后自动拒接语音/视频来电";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = CallDNDEnabled();
+            [sw addTarget:self action:@selector(callDNDSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (row == 6) {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.textLabel.text = @"自动拒接方式";
+            cell.detailTextLabel.text = CallDNDRejectModeLabel();
+        } else if (row == 7) {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.textLabel.text = @"自动回复内容";
+            cell.detailTextLabel.text = CallDNDAutoReplyText();
         }
-    } else if (sec == APIBlockerSectionChat) {
+    } else if (sec == TweakFixSectionChat) {
         cell.accessoryView = nil;
         cell.accessoryType = UITableViewCellAccessoryNone;
         cell.textLabel.textColor = UIColor.labelColor;
-        UISwitch *sw = [[UISwitch alloc] init];
+        cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+        BOOL isRevokeTipRow = (row == 6);
+        UISwitch *sw = isRevokeTipRow ? nil : [[UISwitch alloc] init];
         if (row == 0) {
             cell.textLabel.text = @"全局屏蔽拍一拍";
             cell.detailTextLabel.text = @"只对所有群聊生效，私聊不受影响";
             sw.on = GlobalBlockPat();
             [sw addTarget:self action:@selector(blockPatSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-        } else {
+        } else if (row == 1) {
             cell.textLabel.text = @"全局屏蔽群待办";
             cell.detailTextLabel.text = @"所有群聊都不显示群待办";
             sw.on = GlobalBlockGroupUndone();
             [sw addTarget:self action:@selector(blockGroupUndoneSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        } else if (row == 2) {
+            cell.textLabel.text = @"开启 Spotlight";
+            cell.detailTextLabel.text = @"索引微信联系人到桌面搜索";
+            sw.on = SpotlightContactsEnabled();
+            [sw addTarget:self action:@selector(spotlightContactsSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        } else if (row == 3) {
+            cell.textLabel.text = @"Spotlight 自愈重建";
+            cell.detailTextLabel.text = @"默认关闭，开启后允许自动刷新；关闭时仅在重新开启 Spotlight 时重建";
+            sw.on = SpotlightSelfHealEnabled();
+            [sw addTarget:self action:@selector(spotlightSelfHealSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        } else if (row == 4) {
+            cell.textLabel.text = @"打开Url Scheme";
+            cell.detailTextLabel.text = @"支持 weixin://send/... 打开网页 / 小程序 / 聊天 / 发文本/图片/视频";
+            sw.on = OpenUrlSchemeEnabled();
+            [sw addTarget:self action:@selector(openUrlSchemeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        } else if (row == 5) {
+            cell.textLabel.text = @"拦截撤回";
+            cell.detailTextLabel.text = @"开启后拦截微信撤回提示";
+            sw.on = BlockRevokeEnabled();
+            [sw addTarget:self action:@selector(blockRevokeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        } else if (isRevokeTipRow) {
+            cell.textLabel.text = @"自定义提示";
+            NSString *tip = BlockRevokeTipText();
+            cell.detailTextLabel.text = tip.length > 0 ? tip : @"留空使用微信默认提示";
         }
-        cell.accessoryView = sw;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    } else if (sec == APIBlockerSectionResponse) {
+        if (isRevokeTipRow) {
+            cell.accessoryView = nil;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else {
+            cell.accessoryView = sw;
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        }
+    } else if (sec == TweakFixSectionResponse) {
         cell.accessoryView = nil;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -4424,7 +6559,7 @@ static NSString *ABPluginHelpText(void) {
             cell.detailTextLabel.text = ResponseIsEmpty() ? @"空响应：不发送任何内容"
                                                           : [self previewForResponseBody:ConfiguredResponseBody()];
         }
-    } else if (sec == APIBlockerSectionBrowser) {
+    } else if (sec == TweakFixSectionBrowser) {
         cell.accessoryView = nil;
         cell.accessoryType = UITableViewCellAccessoryNone;
         cell.textLabel.text = @"隐藏网址";
@@ -4434,7 +6569,7 @@ static NSString *ABPluginHelpText(void) {
         [sw addTarget:self action:@selector(browserURLSwitchChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    } else if (sec == APIBlockerSectionFileManager) {
+    } else if (sec == TweakFixSectionFileManager) {
         if (row == 0) {
             cell.accessoryView = nil;
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -4459,9 +6594,9 @@ static NSString *ABPluginHelpText(void) {
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.textColor = UIColor.labelColor;
             cell.textLabel.text = @"查看日志";
-            cell.detailTextLabel.text = @"Documents/Tweakfix.log";
+            cell.detailTextLabel.text = @"Documents/TweakFix.log";
         }
-    } else if (sec == APIBlockerSectionForward) {
+    } else if (sec == TweakFixSectionForward) {
         cell.accessoryView = nil;
         cell.textLabel.textColor = UIColor.labelColor;
         cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
@@ -4516,13 +6651,13 @@ static NSString *ABPluginHelpText(void) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"API 地址";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@/send（点击复制）", ABLocalAPIAddress()];
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@/send（点击复制）", TweakFixLocalAPIAddress()];
         } else if (row == 8) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"本机 IP";
             NSString *manualIP = LocalAPIIPManual();
-            NSString *autoIP = ABDetectWiFiIPAddress();
+            NSString *autoIP = TweakFixDetectWiFiIPAddress();
             if (manualIP.length > 0) {
                 cell.detailTextLabel.text = [NSString stringWithFormat:@"手动：%@", manualIP];
             } else if (autoIP.length > 0) {
@@ -4571,59 +6706,71 @@ static NSString *ABPluginHelpText(void) {
     }
     NSInteger row = [self ab_logicalRowForIndexPath:indexPath];
     if (_displaySection < 0 && row >= 1) {
-        APIBlockerSettingsViewController *subVC = [[APIBlockerSettingsViewController alloc] initWithDisplaySection:row];
+        TweakFixSettingsViewController *subVC = [[TweakFixSettingsViewController alloc] initWithDisplaySection:row];
         [self.navigationController pushViewController:subVC animated:YES];
         return;
     }
     NSInteger sec = _displaySection >= 0 ? _displaySection : (_displaySection < 0 ? row : indexPath.section);
-    if (sec == APIBlockerSectionResponse) {
+    if (sec == TweakFixSectionResponse) {
         if (row == 0) {
             [self chooseResponseType];
         } else {
-            APIBlockerResponseBodyViewController *editor = [[APIBlockerResponseBodyViewController alloc] init];
+            TweakFixResponseBodyViewController *editor = [[TweakFixResponseBodyViewController alloc] init];
             [self.navigationController pushViewController:editor animated:YES];
         }
         return;
     }
-    if (sec == APIBlockerSectionInterface && row == 1) {
+    if (sec == TweakFixSectionInterface && row == 1) {
         [self chooseOldCardPageClass];
         return;
     }
-    if (sec == APIBlockerSectionInterface && row == 6) {
+    if (sec == TweakFixSectionInterface && row == 6) {
         [self editMarkBrandReadTipText];
         return;
     }
-    if (sec == APIBlockerSectionInterface && row == 9) {
+    if (sec == TweakFixSectionInterface && row == 9) {
         [self editMainReadSpeed];
         return;
     }
-    if (sec == APIBlockerSectionInterface && row == 15) {
+    if (sec == TweakFixSectionInterface && row == 15) {
         [self editTabBarOffset];
         return;
     }
-    if (sec == APIBlockerSectionCallKit && row == 2) {
+    if (sec == TweakFixSectionCallKit && row == 2) {
         [self editCallKitCustomName];
         return;
     }
-    if (sec == APIBlockerSectionFileManager) {
+    if (sec == TweakFixSectionCallKit && row == 6) {
+        [self chooseCallDNDRejectMode];
+        return;
+    }
+    if (sec == TweakFixSectionCallKit && row == 7) {
+        [self editCallDNDAutoReply];
+        return;
+    }
+    if (sec == TweakFixSectionChat && row == 6) {
+        [self editBlockRevokeTip];
+        return;
+    }
+    if (sec == TweakFixSectionFileManager) {
         if (row == 0) {
-            APIBlockerFileBrowserViewController *browser = [[APIBlockerFileBrowserViewController alloc] initWithPath:NSHomeDirectory()];
+            TweakFixFileBrowserViewController *browser = [[TweakFixFileBrowserViewController alloc] initWithPath:NSHomeDirectory()];
             [self.navigationController pushViewController:browser animated:YES];
         } else if (row == 2) {
-            NSString *logPath = TFLogFilePath();
+            NSString *logPath = TweakFixLogFilePath();
             if (![[NSFileManager defaultManager] fileExistsAtPath:logPath]) {
                 [[NSString stringWithFormat:@"[启动] 日志文件尚未生成，运行一次相关功能后就有了\n"] writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             }
-            APIBlockerPlistEditorViewController *viewer = [[APIBlockerPlistEditorViewController alloc] initWithPath:logPath plainText:YES];
+            TweakFixPlistEditorViewController *viewer = [[TweakFixPlistEditorViewController alloc] initWithPath:logPath plainText:YES];
             [self.navigationController pushViewController:viewer animated:YES];
         }
         return;
     }
-    if (sec == APIBlockerSectionForward) {
+    if (sec == TweakFixSectionForward) {
         if (row == 1) {
             [self editForwardWebhook];
         } else if (row == 3) {
-            APIBlockerGroupPickerViewController *picker = [[APIBlockerGroupPickerViewController alloc] init];
+            TweakFixGroupPickerViewController *picker = [[TweakFixGroupPickerViewController alloc] init];
             [self.navigationController pushViewController:picker animated:YES];
         } else if (row == 5) {
             [self editLocalAPIPort];
@@ -4631,12 +6778,12 @@ static NSString *ABPluginHelpText(void) {
             [self editLocalAPIToken];
         } else if (row == 7) {
             UIPasteboard *pasteboard = [UIPasteboard generalPasteboard];
-            NSString *address = ABLocalAPIAddress();
+            NSString *address = TweakFixLocalAPIAddress();
             if ([address containsString:@"未连接Wi-Fi"]) {
                 [self editLocalAPIIP];
             } else {
                 pasteboard.string = address;
-                ABShowToast(@"API 地址已复制");
+                TweakFixShowToast(@"API 地址已复制");
             }
         } else if (row == 8) {
             [self editLocalAPIIP];
@@ -4645,7 +6792,7 @@ static NSString *ABPluginHelpText(void) {
         }
         return;
     }
-    if (sec != APIBlockerSectionURLs) {
+    if (sec != TweakFixSectionURLs) {
         return;
     }
     BOOL isAdd = (row >= _urls.count);
@@ -4687,14 +6834,14 @@ static NSString *ABPluginHelpText(void) {
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
     NSInteger row = [self ab_logicalRowForIndexPath:indexPath];
     NSInteger sec = _displaySection >= 0 ? _displaySection : (_displaySection < 0 ? row : indexPath.section);
-    return sec == APIBlockerSectionURLs && row < _urls.count;
+    return sec == TweakFixSectionURLs && row < _urls.count;
 }
 
 // 左滑：禁用/启用 + 删除
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSInteger row = [self ab_logicalRowForIndexPath:indexPath];
     NSInteger sec = _displaySection >= 0 ? _displaySection : (_displaySection < 0 ? row : indexPath.section);
-    if (sec != APIBlockerSectionURLs || row >= _urls.count) {
+    if (sec != TweakFixSectionURLs || row >= _urls.count) {
         return nil;
     }
     NSString *pattern = _urls[row];
@@ -4704,7 +6851,7 @@ static NSString *ABPluginHelpText(void) {
                                                                         title:(disabled ? @"启用" : @"禁用")
                                                                       handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
         SetURLDisabled(pattern, !disabled);
-        TFLog(@"[APIBlocker] 规则“%@”%@", pattern, disabled ? @"已启用" : @"已禁用");
+        TweakFixLog(@"[TweakFix] 规则“%@”%@", pattern, disabled ? @"已启用" : @"已禁用");
         [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
         completionHandler(YES);
     }];
@@ -4809,37 +6956,37 @@ static NSString *ABPluginHelpText(void) {
 
 - (void)oldCardPageSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kOldCardPageKey];
-    TFLog(@"[APIBlocker] 恢复旧版卡包：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 恢复旧版卡包：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)payBalanceSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kShowPayBalanceKey];
-    TFLog(@"[APIBlocker] 付款页显示余额：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 付款页显示余额：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)blockServiceArticleSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockServiceArticleKey];
-    TFLog(@"[APIBlocker] 屏蔽服务号文章：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 屏蔽服务号文章：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)markBrandReadSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kMarkBrandReadKey];
-    TFLog(@"[APIBlocker] 长按公众号标题已读：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 长按公众号标题已读：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)markBrandReadTipSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kMarkBrandReadTipKey];
-    TFLog(@"[APIBlocker] 已读完成提示：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 已读完成提示：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)autoMarkBrandReadSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kAutoMarkBrandReadKey];
-    TFLog(@"[APIBlocker] 进入页面自动已读：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 进入页面自动已读：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)mainReadSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kMainReadKey];
-    TFLog(@"[APIBlocker] 主页消息一键已读：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 主页消息一键已读：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)editMarkBrandReadTipText {
@@ -4860,7 +7007,7 @@ static NSString *ABPluginHelpText(void) {
         } else {
             [defaults removeObjectForKey:kMarkBrandReadTipTextKey];
         }
-        TFLog(@"[APIBlocker] 自定义提示文本：%@", text.length > 0 ? text : @"（已清空）");
+        TweakFixLog(@"[TweakFix] 自定义提示文本：%@", text.length > 0 ? text : @"（已清空）");
         [self.tableView reloadData];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -4884,7 +7031,7 @@ static NSString *ABPluginHelpText(void) {
         } else {
             [defaults removeObjectForKey:kMainReadSpeedKey];
         }
-        TFLog(@"[APIBlocker] 上滑触发阈值：%.0f", MainReadSpeedThreshold());
+        TweakFixLog(@"[TweakFix] 上滑触发阈值：%.0f", MainReadSpeedThreshold());
         [self.tableView reloadData];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -4892,29 +7039,29 @@ static NSString *ABPluginHelpText(void) {
 
 - (void)liquidTabBarSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kLiquidTabBarKey];
-    TFLog(@"[APIBlocker] 原生液态底栏（iOS26）：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 原生液态底栏（iOS26）：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)liquidScrollHideSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kLiquidScrollHideKey];
-    TFLog(@"[APIBlocker] 滚动收纳胶囊：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 滚动收纳胶囊：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)liquidGlassIntensityChanged:(UISlider *)sender {
     NSInteger v = (NSInteger)lround(sender.value);
     [[NSUserDefaults standardUserDefaults] setInteger:v forKey:kLiquidGlassIntensityKey];
-    TFLog(@"[APIBlocker] 玻璃效果强度：%ld", (long)v);
+    TweakFixLog(@"[TweakFix] 玻璃效果强度：%ld", (long)v);
     [self.tableView reloadData];
 }
 
 - (void)topLiquidSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kTopLiquidKey];
-    TFLog(@"[APIBlocker] 顶部去液态：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 顶部去液态：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)tabBarOffsetSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kTabBarOffsetKey];
-    TFLog(@"[APIBlocker] 底栏下沉：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 底栏下沉：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)editTabBarOffset {
@@ -4931,7 +7078,7 @@ static NSString *ABPluginHelpText(void) {
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         if (v >= 0 && v <= 80) {
             [defaults setInteger:(NSInteger)lround(v) forKey:kTabBarOffsetValueKey];
-            TFLog(@"[APIBlocker] 下沉距离：%ld pt", (long)TabBarOffsetValue());
+            TweakFixLog(@"[TweakFix] 下沉距离：%ld pt", (long)TabBarOffsetValue());
         }
         [self.tableView reloadData];
     }]];
@@ -4940,37 +7087,140 @@ static NSString *ABPluginHelpText(void) {
 
 - (void)forceCallKitSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kForceCallKitKey];
-    TFLog(@"[APIBlocker] 强制系统来电（CallKit）：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 强制系统来电（CallKit）：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)ignoreCallKitReconfirmSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kIgnoreCallKitReconfirmKey];
+    TweakFixLog(@"[TweakFix] 忽略二次确认：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)callDNDSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kCallDNDEnabledKey];
+    TweakFixLog(@"[DND] 勿扰模式：%@", sender.on ? @"开启" : @"关闭");
+    [self.tableView reloadData];
+}
+
+- (void)chooseCallDNDRejectMode {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"自动拒接方式"
+                                                                  message:@"用户占线/用户忙为尽力模式，底层仍使用系统 CallKit 拒接兜底"
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSString *> *titles = @[ @"直接拒接", @"用户占线（尽力）", @"用户忙（尽力）" ];
+    for (NSInteger i = 0; i < titles.count; i++) {
+        NSInteger mode = i;
+        UIAlertActionStyle style = (mode == CallDNDRejectMode()) ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault;
+        [sheet addAction:[UIAlertAction actionWithTitle:titles[i] style:style handler:^(UIAlertAction *action) {
+            [[NSUserDefaults standardUserDefaults] setInteger:mode forKey:kCallDNDRejectModeKey];
+            TweakFixLog(@"[DND] 自动拒接方式：%@", titles[mode]);
+            [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)editCallDNDAutoReply {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自动回复内容"
+                                                                   message:@"拒接后尝试发给来电联系人；留空则使用默认文案"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.text = [[NSUserDefaults standardUserDefaults] stringForKey:kCallDNDAutoReplyKey] ?: @"当前用户忙碌，暂无法接听，请稍后再拨。";
+        textField.placeholder = @"输入自动回复文本";
+        textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        if (text.length > 0) {
+            [defaults setObject:text forKey:kCallDNDAutoReplyKey];
+        } else {
+            [defaults removeObjectForKey:kCallDNDAutoReplyKey];
+        }
+        TweakFixLog(@"[DND] 自动回复内容：%@", text.length > 0 ? text : @"（默认）");
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)blockPatSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockPatKey];
-    TFLog(@"[APIBlocker] 全局屏蔽拍一拍：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 全局屏蔽拍一拍：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)blockGroupUndoneSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockGroupUndoneKey];
-    TFLog(@"[APIBlocker] 全局屏蔽群待办：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 全局屏蔽群待办：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)spotlightContactsSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kSpotlightContactsKey];
+    // 用户重新开启 Spotlight 时，无论自愈开关状态，都重建数据。
+    [[TweakFixSpotlightIndexer sharedIndexer] applyEnabledState:sender.on rebuildIfNeeded:YES];
+    TweakFixLog(@"[TweakFix] Spotlight 联系人索引：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)spotlightSelfHealSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kSpotlightSelfHealKey];
+    TweakFixLog(@"[TweakFix] Spotlight 自愈重建：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)openUrlSchemeSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kOpenUrlSchemeKey];
+    TweakFixLog(@"[TweakFix] 打开Url Scheme：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)blockRevokeSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockRevokeKey];
+    TweakFixLog(@"[Revoke] 拦截撤回：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)editBlockRevokeTip {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自定义撤回提示"
+                                                                   message:@"留空时使用微信默认提示"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.text = BlockRevokeTipText() ?: @"";
+        textField.placeholder = @"例如：xxx撤回了一条消息";
+        textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        if (text.length > 0) {
+            [defaults setObject:text forKey:kBlockRevokeTipKey];
+        } else {
+            [defaults removeObjectForKey:kBlockRevokeTipKey];
+        }
+        TweakFixLog(@"[Revoke] 自定义撤回提示：%@", text.length > 0 ? text : @"（已清空）");
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)logSwitchChanged:(UISwitch *)sender {
     if (sender.on) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kLogEnabledKey];
-        TFLog(@"[APIBlocker] 日志记录已开启，文件：%@", TFLogFilePath());
+        TweakFixLog(@"[TweakFix] 日志记录已开启，文件：%@", TweakFixLogFilePath());
     } else {
-        TFLog(@"[APIBlocker] 日志记录已关闭");
+        TweakFixLog(@"[TweakFix] 日志记录已关闭");
         [[NSUserDefaults standardUserDefaults] setBool:NO forKey:kLogEnabledKey];
+        NSString *logPath = TweakFixLogFilePath();
+        if ([[NSFileManager defaultManager] fileExistsAtPath:logPath]) {
+            [@"" writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        }
     }
 }
 
 - (void)callKitHideNameSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kCallKitHideNameKey];
-    TFLog(@"[APIBlocker] 隐藏来电名称：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 隐藏来电名称：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)callKitHideIconSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kCallKitHideIconKey];
-    TFLog(@"[APIBlocker] 隐藏来电图标：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[TweakFix] 隐藏来电图标：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)editCallKitCustomName {
@@ -4991,36 +7241,36 @@ static NSString *ABPluginHelpText(void) {
         } else {
             [defaults removeObjectForKey:kCallKitCustomNameKey];
         }
-        TFLog(@"[APIBlocker] 自定义来电名称：%@", text.length > 0 ? text : @"（已清空）");
+        TweakFixLog(@"[TweakFix] 自定义来电名称：%@", text.length > 0 ? text : @"（已清空）");
         [self.tableView reloadData];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-#pragma mark - 消息转发 / 本地 API 设置
+#pragma mark - 消息转发设置
 
 - (void)forwardSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kForwardEnabledKey];
-    TFLog(@"[Forward] 消息转发：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[Forward] 消息转发：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)forwardPrivateSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kForwardPrivateKey];
-    TFLog(@"[Forward] 私聊转发：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[Forward] 私聊转发：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)keepAliveSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kKeepAliveKey];
-    TFLog(@"[KeepAlive] 微信后台常驻：%@", sender.on ? @"开启" : @"关闭");
+    TweakFixLog(@"[KeepAlive] 微信后台常驻：%@", sender.on ? @"开启" : @"关闭");
     if (sender.on) {
-        extern void ABKeepAliveTick(void);
-        extern void ABKeepAliveAudioStart(void);
-        extern void ABKeepAliveAudioStop(void);
+        extern void TweakFixKeepAliveTick(void);
+        extern void TweakFixKeepAliveAudioStart(void);
+        extern void TweakFixKeepAliveAudioStop(void);
         if (sender.on) {
-            ABKeepAliveTick();
-            ABKeepAliveAudioStart();
+            TweakFixKeepAliveTick();
+            TweakFixKeepAliveAudioStart();
         } else {
-            ABKeepAliveAudioStop();
+            TweakFixKeepAliveAudioStop();
         }
     }
 }
@@ -5039,7 +7289,7 @@ static NSString *ABPluginHelpText(void) {
         NSInteger minutes = text.integerValue;
         if (minutes < 0) minutes = 0;
         [[NSUserDefaults standardUserDefaults] setInteger:minutes forKey:kForwardMaxMinutesKey];
-        TFLog(@"[Forward] 时间限制：%ld 分钟", (long)minutes);
+        TweakFixLog(@"[Forward] 时间限制：%ld 分钟", (long)minutes);
         [self.tableView reloadData];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -5047,9 +7297,9 @@ static NSString *ABPluginHelpText(void) {
 
 - (void)localAPISwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kLocalAPIEnabledKey];
-    ABHTTPRestartServerIfNeeded();
+    TweakFixHTTPRestartServerIfNeeded();
     [self.tableView reloadData];
-    ABShowToast(sender.on ? @"本地 API 已启动" : @"本地 API 已关闭");
+    TweakFixShowToast(sender.on ? @"本地 API 已启动" : @"本地 API 已关闭");
 }
 
 - (void)editForwardWebhook {
@@ -5072,10 +7322,10 @@ static NSString *ABPluginHelpText(void) {
         } else {
             [defaults removeObjectForKey:kForwardWebhookKey];
         }
-        TFLog(@"[Forward] Webhook：%@", text.length > 0 ? text : @"（已清空）");
+        TweakFixLog(@"[Forward] Webhook：%@", text.length > 0 ? text : @"（已清空）");
         [self.tableView reloadData];
         if (text.length > 0 && ![text hasPrefix:@"http://"] && ![text hasPrefix:@"https://"]) {
-            ABShowToast(@"Webhook 需以 http:// 或 https:// 开头");
+            TweakFixShowToast(@"Webhook 需以 http:// 或 https:// 开头");
         }
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -5093,13 +7343,13 @@ static NSString *ABPluginHelpText(void) {
     [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSInteger port = [alert.textFields.firstObject.text integerValue];
         if (port < 1024 || port > 65535) {
-            ABShowToast(@"端口需在 1024~65535 之间");
+            TweakFixShowToast(@"端口需在 1024~65535 之间");
             return;
         }
         [[NSUserDefaults standardUserDefaults] setInteger:port forKey:kLocalAPIPortKey];
-        ABHTTPRestartServerIfNeeded();
+        TweakFixHTTPRestartServerIfNeeded();
         [self.tableView reloadData];
-        ABShowToast([NSString stringWithFormat:@"端口已改为 %ld", (long)port]);
+        TweakFixShowToast([NSString stringWithFormat:@"端口已改为 %ld", (long)port]);
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -5124,13 +7374,13 @@ static NSString *ABPluginHelpText(void) {
             [defaults removeObjectForKey:kLocalAPITokenKey];
         }
         [self.tableView reloadData];
-        ABShowToast(text.length > 0 ? @"已设置 API 密钥" : @"已关闭密钥校验");
+        TweakFixShowToast(text.length > 0 ? @"已设置 API 密钥" : @"已关闭密钥校验");
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)editLocalAPIIP {
-    NSString *detected = ABDetectWiFiIPAddress();
+    NSString *detected = TweakFixDetectWiFiIPAddress();
     NSString *message = detected.length > 0
         ? [NSString stringWithFormat:@"留空=自动使用 Wi-Fi 地址（当前 %@）", detected]
         : @"留空=自动探测；当前未检测到 Wi-Fi，可手动填写手机在 Wi-Fi 中的 IP";
@@ -5153,7 +7403,7 @@ static NSString *ABPluginHelpText(void) {
             [defaults removeObjectForKey:kLocalAPIIPKey];
         }
         [self.tableView reloadData];
-        ABShowToast(text.length > 0 ? [NSString stringWithFormat:@"已使用 %@", text] : @"已恢复自动探测");
+        TweakFixShowToast(text.length > 0 ? [NSString stringWithFormat:@"已使用 %@", text] : @"已恢复自动探测");
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -5179,7 +7429,7 @@ static NSString *ABPluginHelpText(void) {
 @end
 
 // 取零钱可用余额（单位：分）
-static uint64_t ABZeroBalanceFen(void) {
+static uint64_t TweakFixZeroBalanceFen(void) {
     Class centerClass = NSClassFromString(@"MMServiceCenter");
     Class mgrClass = NSClassFromString(@"WCPayLogicMgr");
     if (!centerClass || !mgrClass) return 0;
@@ -5193,7 +7443,7 @@ static uint64_t ABZeroBalanceFen(void) {
 }
 
 // 递归查找指定文本的 UILabel（在付款码页视图树里找“零钱”付款方式）
-static UILabel *ABFindLabelWithText(UIView *view, NSString *text) {
+static UILabel *TweakFixFindLabelWithText(UIView *view, NSString *text) {
     if ([view isKindOfClass:[UILabel class]]) {
         UILabel *label = (UILabel *)view;
         if (label.text && [label.text isEqualToString:text]) {
@@ -5201,26 +7451,26 @@ static UILabel *ABFindLabelWithText(UIView *view, NSString *text) {
         }
     }
     for (UIView *sub in view.subviews) {
-        UILabel *found = ABFindLabelWithText(sub, text);
+        UILabel *found = TweakFixFindLabelWithText(sub, text);
         if (found) return found;
     }
     return nil;
 }
 
 // 在付款方式 label 右侧注入“剩余 X 元”
-static void ABInjectPayBalance(id vc) {
+static void TweakFixInjectPayBalance(id vc) {
     UIView *root = [vc view];
     if (!root) return;
     // 每个付款页实例只注入一次
     static char kKey;
     if (objc_getAssociatedObject(vc, &kKey) != nil) return;
 
-    UILabel *target = ABFindLabelWithText(root, @"零钱");
+    UILabel *target = TweakFixFindLabelWithText(root, @"零钱");
     if (!target) return;
     UIView *superView = target.superview;
     if (!superView) return;
 
-    uint64_t fen = ABZeroBalanceFen();
+    uint64_t fen = TweakFixZeroBalanceFen();
     NSString *text = [NSString stringWithFormat:@"剩余 %.2f 元", fen / 100.0];
 
     CGRect tf = target.frame;
@@ -5235,11 +7485,11 @@ static void ABInjectPayBalance(id vc) {
 
 // hook 收付款码页 viewDidAppear:，布局完成后注入余额
 static void (*orig_PayOfflineViewDidAppear)(id, SEL, BOOL);
-static void APIBlockerPayOfflineViewDidAppear(id self, SEL _cmd, BOOL animated) {
+static void TweakFixPayOfflineViewDidAppear(id self, SEL _cmd, BOOL animated) {
     orig_PayOfflineViewDidAppear(self, _cmd, animated);
     if (!ShowPayBalanceEnabled()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        ABInjectPayBalance(self);
+        TweakFixInjectPayBalance(self);
     });
 }
 
@@ -5251,14 +7501,14 @@ static void APIBlockerPayOfflineViewDidAppear(id self, SEL _cmd, BOOL animated) 
 
 // 老原生服务号收纳页的屏蔽（保留，若微信回退原生版仍生效）
 static id (*orig_FansVcCellForRow)(id, SEL, id, id);
-static id APIBlockerFansVcCellForRow(id self, SEL _cmd, id tableView, id indexPath) {
+static id TweakFixFansVcCellForRow(id self, SEL _cmd, id tableView, id indexPath) {
     UITableViewCell *cell = orig_FansVcCellForRow(self, _cmd, tableView, indexPath);
     if (!BlockServiceArticleEnabled()) return cell;
     Class articleClass = NSClassFromString(@"BrandFansMsgSessionCell");
     if (!articleClass) return cell;
     if (![cell isKindOfClass:articleClass]) return cell;
     // 文章 cell → 空白 cell（隐藏内容，行高由微信保留）
-    static NSString *const rid = @"APIBlockerEmptyServiceCell";
+    static NSString *const rid = @"TweakFixEmptyServiceCell";
     UITableViewCell *empty = [(UITableView *)tableView dequeueReusableCellWithIdentifier:rid];
     if (!empty) {
         empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
@@ -5277,7 +7527,7 @@ static id APIBlockerFansVcCellForRow(id self, SEL _cmd, id tableView, id indexPa
 // 手势 action 用动态添加的方法（class_addMethod），避开编译期无微信类 interface 的问题。
 
 // 轻量 toast 提示（黑底圆角胶囊，自动淡出）
-static void ABShowToast(NSString *text) {
+static void TweakFixShowToast(NSString *text) {
     @try {
         UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
         if (!window) return;
@@ -5318,16 +7568,16 @@ static void ABShowToast(NSString *text) {
 }
 
 // 一键已读核心逻辑（长按 / 进入页面自动已读共用）
-static void ABMarkAllBrandReadDo(id vc) {
+static void TweakFixMarkAllBrandReadDo(id vc) {
     @try {
         Class centerClass = NSClassFromString(@"MMServiceCenter");
         if (!centerClass) {
-            TFLog(@"[APIBlocker] 一键已读：未找到服务类");
+            TweakFixLog(@"[TweakFix] 一键已读：未找到服务类");
             return;
         }
         id center = [centerClass defaultCenter];
         if (!center) {
-            TFLog(@"[APIBlocker] 一键已读：MMServiceCenter 为空");
+            TweakFixLog(@"[TweakFix] 一键已读：MMServiceCenter 为空");
             return;
         }
         // 收集所有公众号 username —— 这是能否真正清零的关键。
@@ -5351,7 +7601,7 @@ static void ABMarkAllBrandReadDo(id vc) {
                 }
             }
         } @catch (NSException *e) {
-            TFLog(@"[APIBlocker] 公众号枚举失败：%@", e.reason);
+            TweakFixLog(@"[TweakFix] 公众号枚举失败：%@", e.reason);
         }
         // 兜底：品牌 mgr 的名称枚举补漏
         for (NSString *mgName in @[@"BrandSessionMgr", @"BrandNewSessionMgr"]) {
@@ -5381,7 +7631,7 @@ static void ABMarkAllBrandReadDo(id vc) {
                 ((void(*)(id, SEL))objc_msgSend)(sessionMgr, @selector(recountUnReadCountAndFireExtension));
             }
         } @catch (NSException *e) {
-            TFLog(@"[APIBlocker] 公众号已读写库失败：%@", e.reason);
+            TweakFixLog(@"[TweakFix] 公众号已读写库失败：%@", e.reason);
         }
         // 补充：品牌 mgr 清品牌内存计数
         for (NSString *mgName in @[@"BrandSessionMgr", @"BrandNewSessionMgr"]) {
@@ -5410,19 +7660,19 @@ static void ABMarkAllBrandReadDo(id vc) {
             [table reloadData];
         }
         NSUInteger total = usersAll ? usersAll.count : 0;
-        TFLog(@"[APIBlocker] 一键已读：共 %lu 个公众号，处理完毕", (unsigned long)total);
+        TweakFixLog(@"[TweakFix] 一键已读：共 %lu 个公众号，处理完毕", (unsigned long)total);
         // 完成提示 + 短暂震动
         if (MarkBrandReadTipEnabled()) {
-            ABShowToast(MarkBrandReadTipText());
-            ABDoVibrate();
+            TweakFixShowToast(MarkBrandReadTipText());
+            TweakFixDoVibrate();
         }
     } @catch (NSException *e) {
-        TFLog(@"[APIBlocker] 一键已读异常：%@", e.reason);
+        TweakFixLog(@"[TweakFix] 一键已读异常：%@", e.reason);
     }
 }
 
 // 长按手势 action（动态方法），位置过滤后执行核心逻辑
-static void ABMarkAllBrandReadIMP(id self, SEL _cmd, UILongPressGestureRecognizer *g) {
+static void TweakFixMarkAllBrandReadIMP(id self, SEL _cmd, UILongPressGestureRecognizer *g) {
     if (g.state != UIGestureRecognizerStateBegan) return;
     // 位置过滤放宽：只排除导航栏最左/最右的按钮区，标题区（中央大范围）都可触发
     UINavigationBar *bar = (id)[(id)self navigationController].navigationBar;
@@ -5431,11 +7681,11 @@ static void ABMarkAllBrandReadIMP(id self, SEL _cmd, UILongPressGestureRecognize
         CGFloat w = bar.bounds.size.width;
         if (w > 0 && (p.x < w * 0.12 || p.x > w * 0.88)) return;
     }
-    ABMarkAllBrandReadDo(self);
+    TweakFixMarkAllBrandReadDo(self);
 }
 
 // 双击标题 action（动态方法），双击成功（Recognized）后执行核心逻辑
-static void ABMarkAllBrandReadDblIMP(id self, SEL _cmd, UITapGestureRecognizer *g) {
+static void TweakFixMarkAllBrandReadDblIMP(id self, SEL _cmd, UITapGestureRecognizer *g) {
     if (g.state != UIGestureRecognizerStateRecognized) return;
     UINavigationBar *bar = (id)[(id)self navigationController].navigationBar;
     if (bar) {
@@ -5443,50 +7693,50 @@ static void ABMarkAllBrandReadDblIMP(id self, SEL _cmd, UITapGestureRecognizer *
         CGFloat w = bar.bounds.size.width;
         if (w > 0 && (p.x < w * 0.12 || p.x > w * 0.88)) return;
     }
-    ABMarkAllBrandReadDo(self);
+    TweakFixMarkAllBrandReadDo(self);
 }
 
 // 给公众号列表页挂手势（统一挂到 navigationBar）：长按 + 双击，关联对象去重
 static char kBrandLPKey;
-static void ABInstallBrandLongPress(id vc) {
+static void TweakFixInstallBrandLongPress(id vc) {
     if (objc_getAssociatedObject(vc, &kBrandLPKey)) return;
     UINavigationBar *bar = [(id)vc navigationController].navigationBar;
     if (!bar) return;
     Class cls = object_getClass(vc);
     // 长按
-    SEL actSel = @selector(ABMarkAllBrandRead:);
+    SEL actSel = @selector(TweakFixMarkAllBrandRead:);
     if (cls && !class_getInstanceMethod(cls, actSel)) {
-        class_addMethod(cls, actSel, (IMP)ABMarkAllBrandReadIMP, "v@:@");
+        class_addMethod(cls, actSel, (IMP)TweakFixMarkAllBrandReadIMP, "v@:@");
     }
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:vc action:actSel];
     lp.minimumPressDuration = 0.5;
     [bar addGestureRecognizer:lp];
     // 双击
-    SEL dblSel = @selector(ABMarkAllBrandReadDouble:);
+    SEL dblSel = @selector(TweakFixMarkAllBrandReadDouble:);
     if (cls && !class_getInstanceMethod(cls, dblSel)) {
-        class_addMethod(cls, dblSel, (IMP)ABMarkAllBrandReadDblIMP, "v@:@");
+        class_addMethod(cls, dblSel, (IMP)TweakFixMarkAllBrandReadDblIMP, "v@:@");
     }
     UITapGestureRecognizer *dbl = [[UITapGestureRecognizer alloc] initWithTarget:vc action:dblSel];
     dbl.numberOfTapsRequired = 2;
     [bar addGestureRecognizer:dbl];
     objc_setAssociatedObject(vc, &kBrandLPKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    TFLog(@"[APIBlocker] 公众号列表页已挂 长按/双击 已读手势到 navigationBar");
+    TweakFixLog(@"[TweakFix] 公众号列表页已挂 长按/双击 已读手势到 navigationBar");
 }
 
 // hook 公众号列表页 viewDidLoad / viewDidAppear：挂长按手势 + 进入自动已读（2 小时内重复进入不再自动已读）
 static void (*orig_BrandSessionViewDidLoad)(id, SEL);
-static void APIBlockerBrandSessionViewDidLoad(id self, SEL _cmd) {
+static void TweakFixBrandSessionViewDidLoad(id self, SEL _cmd) {
     orig_BrandSessionViewDidLoad(self, _cmd);
     if (!MarkBrandReadEnabled()) return;
     @try {
-        ABInstallBrandLongPress(self);
+        TweakFixInstallBrandLongPress(self);
     } @catch (NSException *e) {
-        TFLog(@"[APIBlocker] 长按手势挂载失败(viewDidLoad)：%@", e.reason);
+        TweakFixLog(@"[TweakFix] 长按手势挂载失败(viewDidLoad)：%@", e.reason);
     }
 }
 
 static void (*orig_BrandSessionViewDidAppear)(id, SEL, BOOL);
-static void APIBlockerBrandSessionViewDidAppear(id self, SEL _cmd, BOOL animated) {
+static void TweakFixBrandSessionViewDidAppear(id self, SEL _cmd, BOOL animated) {
     orig_BrandSessionViewDidAppear(self, _cmd, animated);
     @try {
         if (AutoMarkBrandReadEnabled()) {
@@ -5496,16 +7746,16 @@ static void APIBlockerBrandSessionViewDidAppear(id self, SEL _cmd, BOOL animated
                 // 首次进入，或距上次自动已读已满 2 小时 → 自动一键已读并记录时间
                 [[NSUserDefaults standardUserDefaults] setDouble:now forKey:kAutoMarkBrandReadLastKey];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    ABMarkAllBrandReadDo(self);
+                    TweakFixMarkAllBrandReadDo(self);
                 });
             }
             // 2 小时内重复进入：不再自动已读（双击/长按手动已读不受此限制）
         }
         if (MarkBrandReadEnabled()) {
-            ABInstallBrandLongPress(self);
+            TweakFixInstallBrandLongPress(self);
         }
     } @catch (NSException *e) {
-        TFLog(@"[APIBlocker] 公众号页 viewDidAppear 处理失败：%@", e.reason);
+        TweakFixLog(@"[TweakFix] 公众号页 viewDidAppear 处理失败：%@", e.reason);
     }
 }
 
@@ -5517,19 +7767,19 @@ static void APIBlockerBrandSessionViewDidAppear(id self, SEL _cmd, BOOL animated
 
 // 一键已读核心：清空所有主会话未读
 // 前向声明：遍历消息行未读气泡并爆炸（定义在本文件后方）
-static void ABBreakRowBubblesInView(UIView *view, UIWindow *win);
-static void ABMarkMainUnreadDo(id vc) {
+static void TweakFixBreakRowBubblesInView(UIView *view, UIWindow *win);
+static void TweakFixMarkMainUnreadDo(id vc) {
     @try {
         Class centerClass = NSClassFromString(@"MMServiceCenter");
         if (!centerClass) {
-            TFLog(@"[APIBlocker] 主页一键已读：未找到服务类");
+            TweakFixLog(@"[TweakFix] 主页一键已读：未找到服务类");
             return;
         }
         id center = [centerClass defaultCenter];
         if (!center) return;
         id mgr = [center getService:NSClassFromString(@"MMNewSessionMgr")];
         if (!mgr) {
-            TFLog(@"[APIBlocker] 主页一键已读：MMNewSessionMgr 为空");
+            TweakFixLog(@"[TweakFix] 主页一键已读：MMNewSessionMgr 为空");
             return;
         }
         NSInteger total = 0;
@@ -5561,7 +7811,7 @@ static void ABMarkMainUnreadDo(id vc) {
         // 从整个 window 扫描所有表格，覆盖消息列表（可能位于子控制器视图树中）
         UIWindow *win = [(id)vc view].window ?: [UIApplication sharedApplication].windows.firstObject;
         if (win) {
-            ABBreakRowBubblesInView(win, win);
+            TweakFixBreakRowBubblesInView(win, win);
         }
         if ([mgr respondsToSelector:@selector(recountUnReadCountAndFireExtension)]) {
             ((void(*)(id, SEL))objc_msgSend)(mgr, @selector(recountUnReadCountAndFireExtension));
@@ -5576,18 +7826,18 @@ static void ABMarkMainUnreadDo(id vc) {
                 [table reloadData];
             }
         } @catch (NSException *e) {}
-        TFLog(@"[APIBlocker] 主页一键已读：处理 %ld 个会话", (long)total);
+        TweakFixLog(@"[TweakFix] 主页一键已读：处理 %ld 个会话", (long)total);
         // 完成轻微震动（受“已读完成提示”开关控制）
         if (MarkBrandReadTipEnabled()) {
-            ABDoVibrate();
+            TweakFixDoVibrate();
         }
     } @catch (NSException *e) {
-        TFLog(@"[APIBlocker] 主页一键已读异常：%@", e.reason);
+        TweakFixLog(@"[TweakFix] 主页一键已读异常：%@", e.reason);
     }
 }
 
 // 找底部 tab 栏（微信自定义 MMTabBar 或系统 UITabBar）
-static UIView *ABFindMainTabBar(id vc) {
+static UIView *TweakFixFindMainTabBar(id vc) {
     id tabVC = [(id)vc tabBarController];
     UIView *tb = tabVC ? [tabVC tabBar] : nil;
     if (tb) return tb;
@@ -5601,12 +7851,12 @@ static UIView *ABFindMainTabBar(id vc) {
 }
 
 // “微信”tab 判定区域：tab 栏左 1/4 全高（微信是第一个 tab，固定在此范围）
-static CGRect ABFindWeChatTabRect(UIView *tabbar) {
+static CGRect TweakFixFindWeChatTabRect(UIView *tabbar) {
     return CGRectMake(0, 0, tabbar.bounds.size.width / 4.0, tabbar.bounds.size.height);
 }
 
 // 判断是否为红色
-static BOOL ABIsRedColor(UIColor *c) {
+static BOOL TweakFixIsRedColor(UIColor *c) {
     if (!c) return NO;
     CGFloat r = 0, g = 0, b = 0, a = 0;
     if ([c getRed:&r green:&g blue:&b alpha:&a]) {
@@ -5616,7 +7866,7 @@ static BOOL ABIsRedColor(UIColor *c) {
 }
 
 // 递归找微信“微信”tab 上的红色气泡（红底带数字的 UILabel）位置，换算到 window 坐标
-static CGPoint ABFindWeChatBubbleCenter(id vc, UIView *tabbar, UIWindow *win) {
+static CGPoint TweakFixFindWeChatBubbleCenter(id vc, UIView *tabbar, UIWindow *win) {
     __block UIView *found = nil;
     __block void (^scan)(UIView *) = nil;
     scan = ^(UIView *v) {
@@ -5625,7 +7875,7 @@ static CGPoint ABFindWeChatBubbleCenter(id vc, UIView *tabbar, UIWindow *win) {
             if (found) return;
             if ([sv isKindOfClass:[UILabel class]]) {
                 UILabel *l = (UILabel *)sv;
-                if (l.text.length > 0 && ABIsRedColor(l.backgroundColor)) {
+                if (l.text.length > 0 && TweakFixIsRedColor(l.backgroundColor)) {
                     found = sv;
                     return;
                 }
@@ -5643,7 +7893,7 @@ static CGPoint ABFindWeChatBubbleCenter(id vc, UIView *tabbar, UIWindow *win) {
 }
 
 // 红色气泡（白色未读数字）
-static UIView *ABMakeMainBubble(NSInteger count, CGPoint center, UIWindow *win) {
+static UIView *TweakFixMakeMainBubble(NSInteger count, CGPoint center, UIWindow *win) {
     CGFloat d = 24.0;
     UIView *b = [[UIView alloc] initWithFrame:CGRectMake(0, 0, d, d)];
     b.center = center;
@@ -5661,7 +7911,7 @@ static UIView *ABMakeMainBubble(NSInteger count, CGPoint center, UIWindow *win) 
 }
 
 // 气泡破碎消失：从气泡中心拆成多个小红点四散 + 淡出 + 缩小
-static void ABBreakMainBubble(UIView *bubble, UIWindow *win) {
+static void TweakFixBreakMainBubble(UIView *bubble, UIWindow *win) {
     CGPoint c = bubble.center;
     UIColor *col = bubble.backgroundColor;
     [bubble removeFromSuperview];
@@ -5685,14 +7935,14 @@ static void ABBreakMainBubble(UIView *bubble, UIWindow *win) {
 }
 
 // 在一个 cell 里找红色未读气泡：优先红底 UILabel，也兼容“红底小容器 + 内部数字”的结构
-static UIView *ABFindRowBubbleInCell(UIView *cell) {
+static UIView *TweakFixFindRowBubbleInCell(UIView *cell) {
     __block UIView *bub = nil;
     __block void (^find)(UIView *) = nil;
     find = ^(UIView *v) {
         if (bub) return;
         for (UIView *sv in v.subviews) {
             if (bub) return;
-            if (ABIsRedColor(sv.backgroundColor) && sv.frame.size.width < 30 && sv.frame.size.height < 30) {
+            if (TweakFixIsRedColor(sv.backgroundColor) && sv.frame.size.width < 30 && sv.frame.size.height < 30) {
                 NSString *txt = nil;
                 if ([sv isKindOfClass:[UILabel class]]) {
                     txt = [(UILabel *)sv text];
@@ -5711,21 +7961,21 @@ static UIView *ABFindRowBubbleInCell(UIView *cell) {
 }
 
 // 递归遍历视图树：找出所有 UITableView 可见 cell 上的红色未读气泡，逐个爆炸消失
-static void ABBreakRowBubblesInView(UIView *view, UIWindow *win) {
+static void TweakFixBreakRowBubblesInView(UIView *view, UIWindow *win) {
     if (!view) return;
     if ([view isKindOfClass:[UITableView class]]) {
         UITableView *tv = (UITableView *)view;
         for (UITableViewCell *c in [tv visibleCells]) {
-            UIView *bub = ABFindRowBubbleInCell(c);
-            if (bub) ABBreakMainBubble(bub, win);
+            UIView *bub = TweakFixFindRowBubbleInCell(c);
+            if (bub) TweakFixBreakMainBubble(bub, win);
         }
         return;
     }
-    for (UIView *sv in view.subviews) ABBreakRowBubblesInView(sv, win);
+    for (UIView *sv in view.subviews) TweakFixBreakRowBubblesInView(sv, win);
 }
 
 // pan 手势 action（动态方法）：气泡从 tab 原气泡处跟随手指并稍放大，松手向上快拖 → 破碎 + 一键已读
-static void ABMainTabPanIMP(id self, SEL _cmd, UIPanGestureRecognizer *p) {
+static void TweakFixMainTabPanIMP(id self, SEL _cmd, UIPanGestureRecognizer *p) {
     static UIView *sBubble = nil;
     static UIWindow *sWin = nil;
     switch (p.state) {
@@ -5733,10 +7983,10 @@ static void ABMainTabPanIMP(id self, SEL _cmd, UIPanGestureRecognizer *p) {
             sWin = [(id)self view].window ?: [UIApplication sharedApplication].windows.firstObject;
             if (!sWin) return;
             // 只在“微信”tab 按钮区域生效，其余 tab（通讯录/发现/我）不响应
-            UIView *tabbar = ABFindMainTabBar(self);
+            UIView *tabbar = TweakFixFindMainTabBar(self);
             if (tabbar) {
                 CGPoint loc = [p locationInView:tabbar];
-                if (!CGRectContainsPoint(ABFindWeChatTabRect(tabbar), loc)) {
+                if (!CGRectContainsPoint(TweakFixFindWeChatTabRect(tabbar), loc)) {
                     sBubble = nil;
                     return;
                 }
@@ -5752,8 +8002,8 @@ static void ABMainTabPanIMP(id self, SEL _cmd, UIPanGestureRecognizer *p) {
             }
             // 气泡从微信 tab 上原有气泡位置开始（不是手指位置），像被“拉扯”起来
             CGPoint start = CGPointMake(sWin.bounds.size.width * 0.5, sWin.bounds.size.height * 0.9);
-            if (tabbar) start = ABFindWeChatBubbleCenter(self, tabbar, sWin);
-            sBubble = ABMakeMainBubble(total, start, sWin);
+            if (tabbar) start = TweakFixFindWeChatBubbleCenter(self, tabbar, sWin);
+            sBubble = TweakFixMakeMainBubble(total, start, sWin);
             break;
         }
         case UIGestureRecognizerStateChanged: {
@@ -5771,8 +8021,8 @@ static void ABMainTabPanIMP(id self, SEL _cmd, UIPanGestureRecognizer *p) {
             if (sBubble && sWin) {
                 CGPoint vel = [p velocityInView:p.view];
                 if (vel.y < -MainReadSpeedThreshold()) {
-                    ABBreakMainBubble(sBubble, sWin);
-                    ABMarkMainUnreadDo(self);
+                    TweakFixBreakMainBubble(sBubble, sWin);
+                    TweakFixMarkMainUnreadDo(self);
                 } else {
                     [sBubble removeFromSuperview];
                 }
@@ -5791,42 +8041,44 @@ static void ABMainTabPanIMP(id self, SEL _cmd, UIPanGestureRecognizer *p) {
 }
 
 static char kMainTabPanKey;
-static void ABInstallMainTabPan(id vc) {
+static void TweakFixInstallMainTabPan(id vc) {
     if (objc_getAssociatedObject(vc, &kMainTabPanKey)) return;
-    UIView *tabbar = ABFindMainTabBar(vc);
+    UIView *tabbar = TweakFixFindMainTabBar(vc);
     if (!tabbar) return;
     Class cls = object_getClass(vc);
-    SEL panSel = @selector(ABMainTabPan:);
+    SEL panSel = @selector(TweakFixMainTabPan:);
     if (cls && !class_getInstanceMethod(cls, panSel)) {
-        class_addMethod(cls, panSel, (IMP)ABMainTabPanIMP, "v@:@");
+        class_addMethod(cls, panSel, (IMP)TweakFixMainTabPanIMP, "v@:@");
     }
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:vc action:panSel];
     [tabbar addGestureRecognizer:pan];
     objc_setAssociatedObject(vc, &kMainTabPanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    TFLog(@"[APIBlocker] 主页消息一键已读：已挂 tab 上拖手势");
+    TweakFixLog(@"[TweakFix] 主页消息一键已读：已挂 tab 上拖手势");
 }
 
 // hook 主消息列表页 viewDidAppear，开启时挂底部 tab 上拖手势
+
 static void (*orig_NewMainFrameViewDidAppear)(id, SEL, BOOL);
-static void APIBlockerNewMainFrameViewDidAppear(id self, SEL _cmd, BOOL animated) {
+static void TweakFixNewMainFrameViewDidAppear(id self, SEL _cmd, BOOL animated) {
     orig_NewMainFrameViewDidAppear(self, _cmd, animated);
+
     if (!MainReadEnabled()) return;
     @try {
-        ABInstallMainTabPan(self);
+        TweakFixInstallMainTabPan(self);
     } @catch (NSException *e) {
-        TFLog(@"[APIBlocker] 主页消息上拖挂载失败：%@", e.reason);
+        TweakFixLog(@"[TweakFix] 主页消息上拖挂载失败：%@", e.reason);
     }
 }
 
-@interface APIBlockerURLProtocol : NSURLProtocol
+@interface TweakFixURLProtocol : NSURLProtocol
 @end
 
-@implementation APIBlockerURLProtocol
+@implementation TweakFixURLProtocol
 
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
     NSURL *url = request.URL;
-    TFLog(@"[APIBlocker] canInitWithRequest: %@", url.absoluteString);
-    if (!APIBlockerEnabled()) {
+    TweakFixLog(@"[TweakFix] canInitWithRequest: %@", url.absoluteString);
+    if (!TweakFixEnabled()) {
         return NO;
     }
     if (![url.scheme.lowercaseString isEqualToString:@"http"] &&
@@ -5843,7 +8095,7 @@ static void APIBlockerNewMainFrameViewDidAppear(id self, SEL _cmd, BOOL animated
 - (void)startLoading {
     NSData *body = ResponseBodyData();
     NSString *contentType = ResponseContentTypeHeader();
-    TFLog(@"[APIBlocker] BLOCKED %@ -> %@ (%lu bytes)",
+    TweakFixLog(@"[TweakFix] BLOCKED %@ -> %@ (%lu bytes)",
           self.request.URL.absoluteString,
           contentType ?: @"空响应",
           (unsigned long)body.length);
@@ -5914,7 +8166,7 @@ static UIColor *CardCellSelectedColor(void) {
 }
 
 // 图标描边加粗：把原图在周围小偏移反复绘制，使线条/轮廓变粗（轻微）
-static UIImage *ABThickenImage(UIImage *img, CGFloat px) {
+static UIImage *TweakFixThickenImage(UIImage *img, CGFloat px) {
     if (!img) return nil;
     CGSize size = img.size;
     CGFloat scale = img.scale;
@@ -5943,7 +8195,7 @@ static UIImage *CardPageIcon(NSString *b64) {
     NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
     UIImage *img = data ? [UIImage imageWithData:data] : nil;
     if (!img) return nil;
-    return ABThickenImage(img, 0.5);
+    return TweakFixThickenImage(img, 0.5);
 }
 
 // 入口配置：标题 + 内嵌彩色图标(PNG base64) + 跳转类（带兜底类）
@@ -5989,13 +8241,13 @@ static NSArray *LegacyCardHomeEntries(void) {
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:arrow
                                                                                  style:UIBarButtonItemStylePlain
                                                                                 target:self
-                                                                                action:@selector(ABBackTapped:)];
+                                                                                action:@selector(TweakFixBackTapped:)];
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 卡包细返回箭头设置失败：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 卡包细返回箭头设置失败：%@", exception.reason);
     }
 }
 
-- (void)ABBackTapped:(id)sender {
+- (void)TweakFixBackTapped:(id)sender {
     [self.navigationController popViewControllerAnimated:YES];
 }
 
@@ -6080,16 +8332,16 @@ static NSArray *LegacyCardHomeEntries(void) {
         page = MakeCardSubPage(entry[@"fallback"], entry[@"title"]);
     }
     if (!page) {
-        TFLog(@"[APIBlocker] 卡包二级页创建失败：%@", entry[@"title"]);
+        TweakFixLog(@"[TweakFix] 卡包二级页创建失败：%@", entry[@"title"]);
         return;
     }
     ApplyPlainBackButton(self);
     ApplyPlainBackButton(page);
     if (self.navigationController) {
-        TFLog(@"[APIBlocker] 卡包入口 -> push %@", entry[@"title"]);
+        TweakFixLog(@"[TweakFix] 卡包入口 -> push %@", entry[@"title"]);
         [self.navigationController pushViewController:page animated:YES];
     } else {
-        TFLog(@"[APIBlocker] 卡包入口 -> present %@", entry[@"title"]);
+        TweakFixLog(@"[TweakFix] 卡包入口 -> present %@", entry[@"title"]);
         [self presentViewController:page animated:YES completion:nil];
     }
 }
@@ -6099,7 +8351,7 @@ static NSArray *LegacyCardHomeEntries(void) {
 // 恢复旧版卡包：拦截“我 → 卡包”点击，直接进自建的四入口卡包页
 static void (*orig_MoreViewControllerOnCardsEntryClicked)(id, SEL);
 
-static void APIBlockerOnCardsEntryClicked(id self, SEL _cmd) {
+static void TweakFixOnCardsEntryClicked(id self, SEL _cmd) {
     @try {
         if (OldCardPageEnabled()) {
             UIViewController *host = (UIViewController *)self;
@@ -6108,16 +8360,16 @@ static void APIBlockerOnCardsEntryClicked(id self, SEL _cmd) {
             if (nav) {
                 ApplyPlainBackButton(host);
                 ApplyPlainBackButton(home);
-                TFLog(@"[APIBlocker] 卡包入口 -> push 自建旧版卡包页");
+                TweakFixLog(@"[TweakFix] 卡包入口 -> push 自建旧版卡包页");
                 [nav pushViewController:home animated:YES];
             } else {
-                TFLog(@"[APIBlocker] 卡包入口 -> present 自建旧版卡包页");
+                TweakFixLog(@"[TweakFix] 卡包入口 -> present 自建旧版卡包页");
                 [host presentViewController:home animated:YES completion:nil];
             }
             return;
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 卡包入口处理异常，回退原生行为：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 卡包入口处理异常，回退原生行为：%@", exception.reason);
     }
     if (orig_MoreViewControllerOnCardsEntryClicked) {
         orig_MoreViewControllerOnCardsEntryClicked(self, _cmd);
@@ -6127,11 +8379,11 @@ static void APIBlockerOnCardsEntryClicked(id self, SEL _cmd) {
 // 卡包首页数据落地前补齐入口（只 hook 目标类自己实现的方法）
 static void (*orig_SetMktCardHomePageResponse)(id, SEL, id);
 
-static void APIBlockerSetMktCardHomePageResponse(id self, SEL _cmd, id response) {
+static void TweakFixSetMktCardHomePageResponse(id self, SEL _cmd, id response) {
     @try {
         InjectLegacyTopCells(response);
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 补入口异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 补入口异常：%@", exception.reason);
     }
     orig_SetMktCardHomePageResponse(self, _cmd, response);
 }
@@ -6139,7 +8391,7 @@ static void APIBlockerSetMktCardHomePageResponse(id self, SEL _cmd, id response)
 // 点击合成入口时，打开对应二级页面
 static void (*orig_HandleHomePageTopCellClick)(id, SEL, id);
 
-static void APIBlockerHandleHomePageTopCellClick(id self, SEL _cmd, id indexPath) {
+static void TweakFixHandleHomePageTopCellClick(id self, SEL _cmd, id indexPath) {
     @try {
         if (OldCardPageEnabled()) {
             SEL elemSel = NSSelectorFromString(@"getHomePageTopCellElemWithIndexPath:");
@@ -6157,7 +8409,7 @@ static void APIBlockerHandleHomePageTopCellClick(id self, SEL _cmd, id indexPath
             }
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 入口跳转异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 入口跳转异常：%@", exception.reason);
     }
     orig_HandleHomePageTopCellClick(self, _cmd, indexPath);
 }
@@ -6166,7 +8418,7 @@ static void APIBlockerHandleHomePageTopCellClick(id self, SEL _cmd, id indexPath
 // 首页底部那块内嵌“卡券（暂无卡券）”的数据源，开关打开时返回空
 static id (*orig_GetHomePageStoreListData)(id, SEL);
 
-static id APIBlockerGetHomePageStoreListData(id self, SEL _cmd) {
+static id TweakFixGetHomePageStoreListData(id self, SEL _cmd) {
     if (OldCardPageEnabled()) {
         return nil;
     }
@@ -6191,25 +8443,25 @@ static BOOL (*orig_isDeviceCallkitAvailable)(id, SEL);
 static BOOL (*orig_getCallkitSwitchFromService)(id, SEL);
 static BOOL (*orig_getIfCanUseCX)(id, SEL, BOOL, BOOL);
 
-static BOOL APIBlockerIsVoIPLCKAvailable(id self, SEL _cmd) {
+static BOOL TweakFixIsVoIPLCKAvailable(id self, SEL _cmd) {
     if (ForceCallKitEnabled()) {
-        TFLog(@"[APIBlocker] LCK 可用性查询 -> NO（强制 CallKit）");
+        TweakFixLog(@"[TweakFix] LCK 可用性查询 -> NO（强制 CallKit）");
         return NO;
     }
     return orig_isVoIPLCKAvailable ? orig_isVoIPLCKAvailable(self, _cmd) : YES;
 }
 
-static BOOL APIBlockerUseVoIPLCK(id self, SEL _cmd) {
+static BOOL TweakFixUseVoIPLCK(id self, SEL _cmd) {
     if (ForceCallKitEnabled()) {
-        TFLog(@"[APIBlocker] useVoIPLCK -> NO（强制 CallKit）");
+        TweakFixLog(@"[TweakFix] useVoIPLCK -> NO（强制 CallKit）");
         return NO;
     }
     return orig_useVoIPLCK ? orig_useVoIPLCK(self, _cmd) : NO;
 }
 
-static void APIBlockerSetUseVoIPLCK(id self, SEL _cmd, BOOL value) {
+static void TweakFixSetUseVoIPLCK(id self, SEL _cmd, BOOL value) {
     if (ForceCallKitEnabled()) {
-        TFLog(@"[APIBlocker] setUseVoIPLCK:%d -> 忽略，保持关闭", value);
+        TweakFixLog(@"[TweakFix] setUseVoIPLCK:%d -> 忽略，保持关闭", value);
         return;
     }
     if (orig_setUseVoIPLCK) {
@@ -6217,32 +8469,32 @@ static void APIBlockerSetUseVoIPLCK(id self, SEL _cmd, BOOL value) {
     }
 }
 
-static BOOL APIBlockerIsCallkitAvailable(id self, SEL _cmd) {
+static BOOL TweakFixIsCallkitAvailable(id self, SEL _cmd) {
     if (ForceCallKitEnabled()) {
-        TFLog(@"[APIBlocker] isCallkitAvailable -> YES（强制 CallKit）");
+        TweakFixLog(@"[TweakFix] isCallkitAvailable -> YES（强制 CallKit）");
         return YES;
     }
     return orig_isCallkitAvailable ? orig_isCallkitAvailable(self, _cmd) : NO;
 }
 
-static BOOL APIBlockerIsDeviceCallkitAvailable(id self, SEL _cmd) {
+static BOOL TweakFixIsDeviceCallkitAvailable(id self, SEL _cmd) {
     if (ForceCallKitEnabled()) {
         return YES;
     }
     return orig_isDeviceCallkitAvailable ? orig_isDeviceCallkitAvailable(self, _cmd) : NO;
 }
 
-static BOOL APIBlockerGetCallkitSwitchFromService(id self, SEL _cmd) {
+static BOOL TweakFixGetCallkitSwitchFromService(id self, SEL _cmd) {
     if (ForceCallKitEnabled()) {
-        TFLog(@"[APIBlocker] getCallkitSwitchFromService -> YES（强制 CallKit）");
+        TweakFixLog(@"[TweakFix] getCallkitSwitchFromService -> YES（强制 CallKit）");
         return YES;
     }
     return orig_getCallkitSwitchFromService ? orig_getCallkitSwitchFromService(self, _cmd) : NO;
 }
 
-static BOOL APIBlockerGetIfCanUseCX(id self, SEL _cmd, BOOL isMultiTalk, BOOL arg2) {
+static BOOL TweakFixGetIfCanUseCX(id self, SEL _cmd, BOOL isMultiTalk, BOOL arg2) {
     if (ForceCallKitEnabled()) {
-        TFLog(@"[APIBlocker] getIfCanUseCX:isMultiTalk: -> YES（强制 CallKit）");
+        TweakFixLog(@"[TweakFix] getIfCanUseCX:isMultiTalk: -> YES（强制 CallKit）");
         return YES;
     }
     return orig_getIfCanUseCX ? orig_getIfCanUseCX(self, _cmd, isMultiTalk, arg2) : NO;
@@ -6282,32 +8534,32 @@ static NSData *TransparentIconData(void) {
     return data;
 }
 
-static void APIBlockerSetProviderLocalizedName(id self, SEL _cmd, id name) {
+static void TweakFixSetProviderLocalizedName(id self, SEL _cmd, id name) {
     @try {
         NSString *custom = CallKitCustomName();
         if (custom.length > 0) {
-            TFLog(@"[APIBlocker] 来电名称改为自定义：%@", custom);
+            TweakFixLog(@"[TweakFix] 来电名称改为自定义：%@", custom);
             orig_SetProviderLocalizedName(self, _cmd, custom);
             return;
         }
         if (CallKitHideNameEnabled()) {
-            TFLog(@"[APIBlocker] 来电名称已隐藏（原值：%@）", name);
+            TweakFixLog(@"[TweakFix] 来电名称已隐藏（原值：%@）", name);
             orig_SetProviderLocalizedName(self, _cmd, @"");
             return;
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 来电名称处理异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 来电名称处理异常：%@", exception.reason);
     }
     orig_SetProviderLocalizedName(self, _cmd, name);
 }
 
-static void APIBlockerSetProviderIconTemplate(id self, SEL _cmd, id data) {
+static void TweakFixSetProviderIconTemplate(id self, SEL _cmd, id data) {
     if (CallKitHideIconEnabled()) {
-        TFLog(@"[APIBlocker] 来电图标已替换为透明图");
+        TweakFixLog(@"[TweakFix] 来电图标已替换为透明图");
         orig_SetProviderIconTemplate(self, _cmd, TransparentIconData());
         return;
     }
-    TFLog(@"[APIBlocker] 来电图标设置（%lu 字节）", (unsigned long)[data length]);
+    TweakFixLog(@"[TweakFix] 来电图标设置（%lu 字节）", (unsigned long)[data length]);
     orig_SetProviderIconTemplate(self, _cmd, data);
 }
 
@@ -6339,34 +8591,34 @@ static void ApplyCallKitConfigToProviderConfiguration(id configuration) {
             currentName = [configuration valueForKey:@"localizedName"];
         } @catch (NSException *exception) {
         }
-        TFLog(@"[APIBlocker] 新建 CallKit 配置：localizedName=%@，custom=%@，hideName=%@，hideIcon=%@",
+        TweakFixLog(@"[TweakFix] 新建 CallKit 配置：localizedName=%@，custom=%@，hideName=%@，hideIcon=%@",
               currentName.length > 0 ? currentName : @"（空）",
               custom ?: @"无",
               CallKitHideNameEnabled() ? @"开" : @"关",
               CallKitHideIconEnabled() ? @"开" : @"关");
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 应用 CallKit 配置失败：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 应用 CallKit 配置失败：%@", exception.reason);
     }
 }
 
-static id APIBlockerGetProviderLocalizedName(id self, SEL _cmd) {
+static id TweakFixGetProviderLocalizedName(id self, SEL _cmd) {
     NSString *custom = CallKitCustomName();
     if (custom.length > 0) {
-        TFLog(@"[APIBlocker] 读取来电名称 -> 自定义：%@", custom);
+        TweakFixLog(@"[TweakFix] 读取来电名称 -> 自定义：%@", custom);
         return custom;
     }
     if (CallKitHideNameEnabled()) {
-        TFLog(@"[APIBlocker] 读取来电名称 -> 空");
+        TweakFixLog(@"[TweakFix] 读取来电名称 -> 空");
         return @"";
     }
     id value = orig_GetProviderLocalizedName ? orig_GetProviderLocalizedName(self, _cmd) : nil;
-    TFLog(@"[APIBlocker] 读取来电名称 -> 原值：%@", value);
+    TweakFixLog(@"[TweakFix] 读取来电名称 -> 原值：%@", value);
     return value;
 }
 
-static id APIBlockerGetProviderIconTemplate(id self, SEL _cmd) {
+static id TweakFixGetProviderIconTemplate(id self, SEL _cmd) {
     if (CallKitHideIconEnabled()) {
-        TFLog(@"[APIBlocker] 读取来电图标 -> 透明图");
+        TweakFixLog(@"[TweakFix] 读取来电图标 -> 透明图");
         return TransparentIconData();
     }
     return orig_GetProviderIconTemplate ? orig_GetProviderIconTemplate(self, _cmd) : nil;
@@ -6375,33 +8627,246 @@ static id APIBlockerGetProviderIconTemplate(id self, SEL _cmd) {
 // 记录 CallKit 的来电人名，方便对照锁屏上显示的内容
 static void (*orig_SetLocalizedCallerName)(id, SEL, id);
 
-static void APIBlockerSetLocalizedCallerName(id self, SEL _cmd, id name) {
-    TFLog(@"[APIBlocker] CallKit 来电人名：%@", name);
+static void TweakFixSetLocalizedCallerName(id self, SEL _cmd, id name) {
+    TweakFixLog(@"[TweakFix] CallKit 来电人名：%@", name);
+    if ([name isKindOfClass:[NSString class]]) {
+        gTweakFixDNDIncomingCallerName = [(NSString *)name copy];
+    }
     orig_SetLocalizedCallerName(self, _cmd, name);
+}
+
+// 勿扰模式：hook 系统 CallKit 上报来电，延迟走 CXCallController 自动拒接。
+static void (*orig_TweakFixReportIncomingCall)(id, SEL, id, id, void (^)(NSError *));
+
+static void TweakFixReportIncomingCall(id self, SEL _cmd, id uuid, id update, void (^completion)(NSError *)) {
+    orig_TweakFixReportIncomingCall(self, _cmd, uuid, update, completion);
+
+    if (!CallDNDEnabled()) return;
+
+    if (!gTweakFixDNDIncomingCallerName && [update respondsToSelector:NSSelectorFromString(@"localizedCallerName")]) {
+        id name = ((id (*)(id, SEL))objc_msgSend)(update, NSSelectorFromString(@"localizedCallerName"));
+        if ([name isKindOfClass:[NSString class]] && [(NSString *)name length] > 0) {
+            gTweakFixDNDIncomingCallerName = [(NSString *)name copy];
+            TweakFixLog(@"[DND] 从来电 update 补取来电人名：%@", gTweakFixDNDIncomingCallerName);
+        }
+    }
+
+    TweakFixDNDHandleIncomingUUID(uuid, @"CXProvider");
 }
 
 // 微信不会调用 setLocalizedName:，那行“微信音频 / 微信视频”是按空值由系统渲染的，
 // 所以这里在创建 CXProvider 时直接改配置对象（在调用原始 init 之前）。
 static id (*orig_ProviderInitWithConfiguration)(id, SEL, id);
 
-static id APIBlockerProviderInitWithConfiguration(id self, SEL _cmd, id configuration) {
+static id TweakFixProviderInitWithConfiguration(id self, SEL _cmd, id configuration) {
     @try {
         ApplyCallKitConfigToProviderConfiguration(configuration);
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] provider 配置处理异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] provider 配置处理异常：%@", exception.reason);
     }
     return orig_ProviderInitWithConfiguration(self, _cmd, configuration);
 }
 
+// ============ 忽略 CallKit 回拨微信时的二次确认弹窗 ============
+// 微信使用的是 MMTipsViewController，不是 UIAlertController；文案 key 已通过日志确认。
+// 这里只在开关打开时，命中 VoiceVoip_Outgoing_Call_Tips_* 后，定位当前弹窗并自动点“继续”。
+// 不做全局 UI 弹窗 hook，也不改其它确认框；开关关闭时只是 %orig。
+static BOOL TweakFixIsCallKitReconfirmLocalizedKey(NSString *key) {
+    if (![key isKindOfClass:[NSString class]]) return NO;
+    return [key isEqualToString:@"VoiceVoip_Outgoing_Call_Tips_Content"] ||
+           [key isEqualToString:@"VoiceVoip_Outgoing_Call_Tips_Title"] ||
+           [key isEqualToString:@"VoiceVoip_Outgoing_Call_Tips_CancelText"] ||
+           [key isEqualToString:@"VoiceVoip_Outgoing_Call_Tips_ConfirmText"];
+}
+
+static BOOL TweakFixIsMMTipsViewController(id object) {
+    if (![object isKindOfClass:[UIViewController class]]) return NO;
+    NSString *name = NSStringFromClass([object class]);
+    return [name rangeOfString:@"MMTipsViewController"].location != NSNotFound;
+}
+
+static NSString *TweakFixConfirmButtonTitle(UIButton *button) {
+    NSString *title = button.currentTitle;
+    if (title.length == 0) {
+        NSAttributedString *attributed = [button attributedTitleForState:UIControlStateNormal];
+        title = attributed.string;
+    }
+    return title;
+}
+
+static UIViewController *TweakFixTipsViewControllerForView(UIView *view) {
+    UIResponder *responder = view.nextResponder;
+    while (responder) {
+        if (TweakFixIsMMTipsViewController(responder)) {
+            return (UIViewController *)responder;
+        }
+        responder = responder.nextResponder;
+    }
+    return nil;
+}
+
+static BOOL TweakFixTapConfirmButtonInView(UIView *view, NSMutableSet *visited, UIViewController **outTipsVC) {
+    if (!view || [visited containsObject:view]) return NO;
+    [visited addObject:view];
+
+    if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *button = (UIButton *)view;
+        if ([[TweakFixConfirmButtonTitle(button) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] isEqualToString:@"继续"]) {
+            UIViewController *tipsVC = TweakFixTipsViewControllerForView(view);
+            if (tipsVC) {
+                if (outTipsVC) *outTipsVC = tipsVC;
+                [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+                return YES;
+            }
+        }
+    }
+
+    for (UIView *subview in view.subviews) {
+        if (TweakFixTapConfirmButtonInView(subview, visited, outTipsVC)) return YES;
+    }
+    return NO;
+}
+
+static UIViewController *TweakFixFindTipsViewControllerInVC(UIViewController *vc, NSMutableSet *visited) {
+    if (!vc || [visited containsObject:vc]) return nil;
+    [visited addObject:vc];
+
+    if (TweakFixIsMMTipsViewController(vc)) return vc;
+
+    UIViewController *found = TweakFixFindTipsViewControllerInVC(vc.presentedViewController, visited);
+    if (found) return found;
+
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        found = TweakFixFindTipsViewControllerInVC(((UINavigationController *)vc).visibleViewController, visited);
+        if (found) return found;
+    }
+    if ([vc isKindOfClass:[UITabBarController class]]) {
+        found = TweakFixFindTipsViewControllerInVC(((UITabBarController *)vc).selectedViewController, visited);
+        if (found) return found;
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        found = TweakFixFindTipsViewControllerInVC(child, visited);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static BOOL TweakFixInvokeConfirmSelector(id target, UIViewController *tipsVC) {
+    if (!target || !tipsVC) return NO;
+    SEL sel = NSSelectorFromString(@"tipsViewControllerClickConfirmButton:");
+    if (![target respondsToSelector:sel]) return NO;
+
+    NSMethodSignature *signature = [target methodSignatureForSelector:sel];
+    if (!signature || signature.numberOfArguments < 3) return NO;
+    const char *argType = [signature getArgumentTypeAtIndex:2];
+    if (!argType || argType[0] != '@') return NO;
+
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+    [invocation setSelector:sel];
+    id argument = tipsVC;
+    [invocation setArgument:&argument atIndex:2];
+    [invocation invoke];
+    return YES;
+}
+
+static BOOL TweakFixInvokeConfirmFallback(UIViewController *tipsVC) {
+    NSMutableArray *targets = [NSMutableArray array];
+    if (tipsVC) [targets addObject:tipsVC];
+
+    id delegate = nil;
+    @try {
+        delegate = [tipsVC valueForKey:@"delegate"];
+    } @catch (NSException *exception) {
+        delegate = nil;
+    }
+    if (delegate) [targets addObject:delegate];
+
+    Class voipClass = NSClassFromString(@"VoipUIManager");
+    SEL sharedSel = NSSelectorFromString(@"sharedInstance");
+    if ([voipClass respondsToSelector:sharedSel]) {
+        id shared = ((id (*)(id, SEL))objc_msgSend)(voipClass, sharedSel);
+        if (shared) [targets addObject:shared];
+    }
+
+    for (id target in targets) {
+        if (TweakFixInvokeConfirmSelector(target, tipsVC)) return YES;
+    }
+    return NO;
+}
+
+static BOOL gCallKitReconfirmDone = NO;
+// WeChat localizes all four keys while constructing this one confirmation sheet.
+// Once we have seen a key we treat the next MMTipsViewController as the target.
+static NSDate *gCallKitReconfirmArmedUntil = nil;
+
+static BOOL TweakFixCallKitReconfirmArmed(void) {
+    if (!IgnoreCallKitReconfirmEnabled()) return NO;
+    if (!gCallKitReconfirmArmedUntil) return NO;
+    return [gCallKitReconfirmArmedUntil timeIntervalSinceNow] > 0;
+}
+
+static void TweakFixArmCallKitReconfirm(void) {
+    gCallKitReconfirmArmedUntil = [NSDate dateWithTimeIntervalSinceNow:2.0];
+}
+
+static void TweakFixDisarmCallKitReconfirm(void) {
+    // Do not reset gCallKitReconfirmDone here: callers set it immediately before
+    // disarming, and resetting it would allow the same sheet to be handled twice.
+    gCallKitReconfirmArmedUntil = nil;
+}
+
+static void TweakFixTryAutoConfirmCallKitReconfirm(void) {
+    if (!IgnoreCallKitReconfirmEnabled() || gCallKitReconfirmDone) return;
+
+    @try {
+        UIApplication *application = [UIApplication sharedApplication];
+        NSMutableArray *windows = [NSMutableArray array];
+        for (UIWindow *window in application.windows) {
+            if (window) [windows addObject:window];
+        }
+
+        for (UIWindow *window in windows) {
+            UIViewController *tipsVC = nil;
+            if (TweakFixTapConfirmButtonInView(window, [NSMutableSet set], &tipsVC)) {
+                gCallKitReconfirmDone = YES;
+                TweakFixDisarmCallKitReconfirm();
+                if (LogEnabled()) TweakFixLog(@"[TweakFix] 二次确认已自动点击“继续”");
+                return;
+            }
+        }
+
+        for (UIWindow *window in windows) {
+            UIViewController *tipsVC = TweakFixFindTipsViewControllerInVC(window.rootViewController, [NSMutableSet set]);
+            if (tipsVC && TweakFixInvokeConfirmFallback(tipsVC)) {
+                gCallKitReconfirmDone = YES;
+                TweakFixDisarmCallKitReconfirm();
+                if (LogEnabled()) TweakFixLog(@"[TweakFix] 二次确认已调用确认回调");
+                return;
+            }
+        }
+    } @catch (NSException *exception) {
+        if (LogEnabled()) TweakFixLog(@"[TweakFix] 二次确认自动处理异常：%@", exception.reason);
+    }
+}
+
+static void TweakFixScheduleAutoConfirmCallKitReconfirm(NSString *key) {
+    if (!IgnoreCallKitReconfirmEnabled()) return;
+    gCallKitReconfirmDone = NO;
+
+    if (LogEnabled()) TweakFixLog(@"[TweakFix] 二次确认文案命中：%@", key);
+    TweakFixArmCallKitReconfirm();
+}
+
+
 // 拍一拍消息的 view model 是 AppPatMessageViewModel；不加入显示列表即等同于不显示
 static void (*orig_AddChatViewModel)(id, SEL, id, BOOL);
 
-static void APIBlockerAddChatViewModel(id self, SEL _cmd, id viewModel, BOOL addMoreMsg) {
+static void TweakFixAddChatViewModel(id self, SEL _cmd, id viewModel, BOOL addMoreMsg) {
     @try {
         Class patViewModelClass = NSClassFromString(@"AppPatMessageViewModel");
         NSString *vmName = NSStringFromClass([viewModel class]);
         if ([vmName rangeOfString:@"Pat"].location != NSNotFound) {
-            TFLog(@"[APIBlocker] 消息 view model：%@（addChatViewModel）", vmName);
+            TweakFixLog(@"[TweakFix] 消息 view model：%@（addChatViewModel）", vmName);
         }
         if (patViewModelClass && [viewModel isKindOfClass:patViewModelClass]) {
             NSString *chat = nil;
@@ -6410,12 +8875,12 @@ static void APIBlockerAddChatViewModel(id self, SEL _cmd, id viewModel, BOOL add
                 chat = [self performSelector:chatSel];
             }
             if (!ShouldShowPatInChat(chat)) {
-                TFLog(@"[APIBlocker] 已隐藏拍一拍（%@）", chat.length > 0 ? chat : @"未知会话");
+                TweakFixLog(@"[TweakFix] 已隐藏拍一拍（%@）", chat.length > 0 ? chat : @"未知会话");
                 return;
             }
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 拍一拍过滤异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 拍一拍过滤异常：%@", exception.reason);
     }
     orig_AddChatViewModel(self, _cmd, viewModel, addMoreMsg);
 }
@@ -6447,18 +8912,18 @@ static BOOL ShouldHidePatForWrap(id wrap) {
 // 拍一拍行高置 0：视觉上直接消失，不动消息数据，也不动列表结构
 static double (*orig_ChatViewModelRowHeight)(id, SEL);
 
-static double APIBlockerChatViewModelRowHeight(id self, SEL _cmd) {
+static double TweakFixChatViewModelRowHeight(id self, SEL _cmd) {
     @try {
         Class patViewModelClass = NSClassFromString(@"AppPatMessageViewModel");
         if (patViewModelClass && [self isKindOfClass:patViewModelClass]) {
             id wrap = [self valueForKey:@"messageWrap"];
             if (ShouldHidePatForWrap(wrap)) {
-                TFLog(@"[APIBlocker] 拍一拍行高置 0（%@）", ChatNameFromMessageWrap(wrap) ?: @"未知会话");
+                TweakFixLog(@"[TweakFix] 拍一拍行高置 0（%@）", ChatNameFromMessageWrap(wrap) ?: @"未知会话");
                 return 0.0;
             }
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 拍一拍行高处理异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 拍一拍行高处理异常：%@", exception.reason);
     }
     return orig_ChatViewModelRowHeight(self, _cmd);
 }
@@ -6466,7 +8931,7 @@ static double APIBlockerChatViewModelRowHeight(id self, SEL _cmd) {
 // 双保险：拍一拍 cell 的内容全部隐藏
 static void (*orig_PatCellLayoutContentView)(id, SEL);
 
-static void APIBlockerPatCellLayoutContentView(id self, SEL _cmd) {
+static void TweakFixPatCellLayoutContentView(id self, SEL _cmd) {
     orig_PatCellLayoutContentView(self, _cmd);
     @try {
         id viewModel = [self valueForKey:@"viewModel"];
@@ -6484,7 +8949,7 @@ static void APIBlockerPatCellLayoutContentView(id self, SEL _cmd) {
 // 群待办顶部列表由 WCGroupUndoneMgr 提供，返回空数组即不显示
 static id (*orig_GetUndoneListOfGroup)(id, SEL, id);
 
-static id APIBlockerGetUndoneListOfGroup(id self, SEL _cmd, id group) {
+static id TweakFixGetUndoneListOfGroup(id self, SEL _cmd, id group) {
     @try {
         NSString *chat = [group isKindOfClass:[NSString class]] ? group : nil;
         if (chat.length == 0 && group) {
@@ -6494,11 +8959,11 @@ static id APIBlockerGetUndoneListOfGroup(id self, SEL _cmd, id group) {
             }
         }
         if (!ShouldShowGroupUndoneInChat(chat)) {
-            TFLog(@"[APIBlocker] 已隐藏群待办列表（%@）", chat.length > 0 ? chat : @"未知群");
+            TweakFixLog(@"[TweakFix] 已隐藏群待办列表（%@）", chat.length > 0 ? chat : @"未知群");
             return @[];
         }
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 群待办过滤异常：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 群待办过滤异常：%@", exception.reason);
     }
     return orig_GetUndoneListOfGroup(self, _cmd, group);
 }
@@ -6508,14 +8973,14 @@ static id APIBlockerGetUndoneListOfGroup(id self, SEL _cmd, id group) {
 
 static NSMutableArray *g_chatSwitchHandlers; // 保活 target，避免开关回调时 target 已释放
 
-@interface APIBlockerChatSwitchHandler : NSObject
+@interface TweakFixChatSwitchHandler : NSObject
 @property (nonatomic, copy) NSString *chat;
 @property (nonatomic, copy) NSString *kind; // pat / undone
 - (void)switchChanged:(id)sender;
 - (void)noopCellTap:(id)sender;
 @end
 
-@implementation APIBlockerChatSwitchHandler
+@implementation TweakFixChatSwitchHandler
 
 - (BOOL)switchStateFromSender:(id)sender {
     if ([sender isKindOfClass:[UISwitch class]]) {
@@ -6542,7 +9007,7 @@ static NSMutableArray *g_chatSwitchHandlers; // 保活 target，避免开关回�
     } else {
         SetGroupUndoneShownInChat(self.chat, on);
     }
-    TFLog(@"[APIBlocker] %@：%@ -> %@", self.chat, isPat ? @"显示拍一拍" : @"显示群待办", on ? @"开" : @"关");
+    TweakFixLog(@"[TweakFix] %@：%@ -> %@", self.chat, isPat ? @"显示拍一拍" : @"显示群待办", on ? @"开" : @"关");
 }
 
 - (void)noopCellTap:(id)sender {
@@ -6652,7 +9117,7 @@ static id MakeChatSwitchCell(Class cellClass, NSString *chat, NSString *kind, NS
     if (g_chatSwitchHandlers == nil) {
         g_chatSwitchHandlers = [NSMutableArray array];
     }
-    APIBlockerChatSwitchHandler *handler = [[APIBlockerChatSwitchHandler alloc] init];
+    TweakFixChatSwitchHandler *handler = [[TweakFixChatSwitchHandler alloc] init];
     handler.chat = chat;
     handler.kind = kind;
     [g_chatSwitchHandlers addObject:handler];
@@ -6725,7 +9190,7 @@ static void LogGroupInfoRowTitles(id tableManager, NSString *chat) {
             break;
         }
     }
-    TFLog(@"[APIBlocker] 群聊详情（%@）现有行：%@", chat, [titles componentsJoinedByString:@" | "]);
+    TweakFixLog(@"[TweakFix] 群聊详情（%@）现有行：%@", chat, [titles componentsJoinedByString:@" | "]);
 }
 
 static NSArray<NSArray<NSString *> *> *WantedChatSwitchRows(void) {
@@ -6748,7 +9213,7 @@ static void SyncGroupChatSwitchRows(UIViewController *vc) {
         }
         id tableManager = FindTableManager(vc);
         if (!tableManager) {
-            TFLog(@"[APIBlocker] 群聊详情（%@）：没找到表格管理器", chat);
+            TweakFixLog(@"[TweakFix] 群聊详情（%@）：没找到表格管理器", chat);
             return;
         }
         Class sectionClass = NSClassFromString(@"WCTableViewSectionManager");
@@ -6797,7 +9262,7 @@ static void SyncGroupChatSwitchRows(UIViewController *vc) {
             added = YES;
         }
         if (!added) {
-            TFLog(@"[APIBlocker] 群聊详情（%@）：开关行创建失败", chat);
+            TweakFixLog(@"[TweakFix] 群聊详情（%@）：开关行创建失败", chat);
             LogGroupInfoRowTitles(tableManager, chat);
             return;
         }
@@ -6810,16 +9275,16 @@ static void SyncGroupChatSwitchRows(UIViewController *vc) {
         ((void (*)(id, SEL, id, unsigned int))objc_msgSend)(tableManager,
             NSSelectorFromString(@"insertSection:At:"), section, (unsigned int)insertIndex);
         ((void (*)(id, SEL))objc_msgSend)(tableManager, NSSelectorFromString(@"reloadTableView"));
-        TFLog(@"[APIBlocker] 群聊详情（%@）已在“退出群聊”前插入“%@”分组（第 %ld 组），共 %lu 行",
+        TweakFixLog(@"[TweakFix] 群聊详情（%@）已在“退出群聊”前插入“%@”分组（第 %ld 组），共 %lu 行",
               chat, kChatSectionHeader, (long)insertIndex, (unsigned long)wanted.count);
     } @catch (NSException *exception) {
-        TFLog(@"[APIBlocker] 群聊详情页同步开关失败：%@", exception.reason);
+        TweakFixLog(@"[TweakFix] 群聊详情页同步开关失败：%@", exception.reason);
     }
 }
 
 static void (*orig_ChatRoomInfoViewDidAppear)(id, SEL, BOOL);
 
-static void APIBlockerChatRoomInfoViewDidAppear(id self, SEL _cmd, BOOL animated) {
+static void TweakFixChatRoomInfoViewDidAppear(id self, SEL _cmd, BOOL animated) {
     orig_ChatRoomInfoViewDidAppear(self, _cmd, animated);
     UIViewController *vc = (UIViewController *)self;
     // 等这次出现转场跑完再改表格，避免在动画/刷新过程中动分组
@@ -6831,30 +9296,30 @@ static void APIBlockerChatRoomInfoViewDidAppear(id self, SEL _cmd, BOOL animated
 }
 
 // 语音上传失败诊断：把微信内部错误码写进 trace
-static void APIBlockerVoiceUploadTaskFail(id self, SEL _cmd, id task) {
-    ABNoteSend(@"语音上传任务失败：%@", task);
+static void TweakFixVoiceUploadTaskFail(id self, SEL _cmd, id task) {
+    TweakFixNoteSend(@"语音上传任务失败：%@", task);
 }
 
-static void APIBlockerVoiceSendError(id self, SEL _cmd, id wrap, unsigned int errNo) {
-    ABNoteSend(@"语音发送错误码：%u", errNo);
+static void TweakFixVoiceSendError(id self, SEL _cmd, id wrap, unsigned int errNo) {
+    TweakFixNoteSend(@"语音发送错误码：%u", errNo);
 }
 
-static void APIBlockerVoiceSendFail(id self, SEL _cmd) {
+static void TweakFixVoiceSendFail(id self, SEL _cmd) {
     NSArray *stack = [NSThread callStackSymbols];
     NSUInteger limit = MIN(stack.count, (NSUInteger)10);
     NSMutableString *frames = [NSMutableString string];
     for (NSUInteger i = 1; i < limit; i++) {
         [frames appendFormat:@" | %@", stack[i]];
     }
-    ABVoiceDiag(@"语音消息被标记发送失败，调用栈：%@", frames);
+    TweakFixVoiceDiag(@"语音消息被标记发送失败，调用栈：%@", frames);
 }
 
-static void APIBlockerVoiceProgress(id self, SEL _cmd, id wrap, id progress, id total) {
-    ABVoiceDiag(@"语音上传进度 progress=%@ total=%@", progress, total);
+static void TweakFixVoiceProgress(id self, SEL _cmd, id wrap, id progress, id total) {
+    TweakFixVoiceDiag(@"语音上传进度 progress=%@ total=%@", progress, total);
 }
 
-static void APIBlockerVoiceTaskFinish(id self, SEL _cmd, id task, id uploadTask) {
-    ABVoiceDiag(@"语音上传完成：%@ / %@", task, uploadTask);
+static void TweakFixVoiceTaskFinish(id self, SEL _cmd, id task, id uploadTask) {
+    TweakFixVoiceDiag(@"语音上传完成：%@ / %@", task, uploadTask);
 }
 
 static IMP orig_VoiceProgress = NULL;
@@ -6865,250 +9330,647 @@ static IMP orig_VoiceSendError = NULL;
 static IMP orig_VoiceSendFail = NULL;
 
 // 原生语音校准：用户手动发一条语音时，把 wrap 的真实字段打出来
-static void ABLogVoiceWrap(NSString *tag, id wrap) {
+static void TweakFixLogVoiceWrap(NSString *tag, id wrap) {
     if (!wrap) return;
     @try {
-        unsigned int msgType = ABGetUInt(wrap, @"m_uiMessageType");
-        unsigned int localID = ABGetUInt(wrap, @"m_uiMesLocalID");
-        unsigned int voiceTime = ABGetUInt(wrap, @"m_uiVoiceTime");
-        unsigned int voiceFormat = ABGetUInt(wrap, @"m_uiVoiceFormat");
-        unsigned int endFlag = ABGetUInt(wrap, @"m_uiVoiceEndFlag");
-        unsigned int cancelFlag = ABGetUInt(wrap, @"m_uiVoiceCancelFlag");
-        NSData *voiceData = ABGetObject(wrap, @"m_dtVoice");
-        NSString *content = ABGetObject(wrap, @"m_nsContent");
-        ABVoiceDiag(@"%@ type=%u localID=%u time=%u fmt=%u end=%u cancel=%u dt=%lu content=%@",
+        unsigned int msgType = TweakFixGetUInt(wrap, @"m_uiMessageType");
+        unsigned int localID = TweakFixGetUInt(wrap, @"m_uiMesLocalID");
+        unsigned int voiceTime = TweakFixGetUInt(wrap, @"m_uiVoiceTime");
+        unsigned int voiceFormat = TweakFixGetUInt(wrap, @"m_uiVoiceFormat");
+        unsigned int endFlag = TweakFixGetUInt(wrap, @"m_uiVoiceEndFlag");
+        unsigned int cancelFlag = TweakFixGetUInt(wrap, @"m_uiVoiceCancelFlag");
+        NSData *voiceData = TweakFixGetObject(wrap, @"m_dtVoice");
+        NSString *content = TweakFixGetObject(wrap, @"m_nsContent");
+        TweakFixVoiceDiag(@"%@ type=%u localID=%u time=%u fmt=%u end=%u cancel=%u dt=%lu content=%@",
                     tag, msgType, localID, voiceTime, voiceFormat, endFlag, cancelFlag,
                     (unsigned long)voiceData.length,
                     content.length > 80 ? [content substringToIndex:80] : (content ?: @""));
     } @catch (NSException *exception) {
-        ABVoiceDiag(@"%@ 读取 wrap 字段异常", tag);
+        TweakFixVoiceDiag(@"%@ 读取 wrap 字段异常", tag);
     }
 }
 
 static BOOL (*orig_SaveMesVoice)(id, SEL, id, id) = NULL;
-static BOOL APIBlockerSaveMesVoice(id self, SEL _cmd, id usr, id wrap) {
-    ABLogVoiceWrap(@"原生语音保存", wrap);
+static BOOL TweakFixSaveMesVoice(id self, SEL _cmd, id usr, id wrap) {
+    TweakFixLogVoiceWrap(@"原生语音保存", wrap);
     return orig_SaveMesVoice ? orig_SaveMesVoice(self, _cmd, usr, wrap) : YES;
 }
 
 static void (*orig_AddMsgVoice)(id, SEL, id, id) = NULL;
-static void APIBlockerAddMsgVoice(id self, SEL _cmd, id usr, id wrap) {
+static void TweakFixAddMsgVoice(id self, SEL _cmd, id usr, id wrap) {
     @try {
-        if (ABGetUInt(wrap, @"m_uiMessageType") == 34) {
-            ABLogVoiceWrap(@"AddMsg语音", wrap);
+        if (TweakFixGetUInt(wrap, @"m_uiMessageType") == 34) {
+            TweakFixLogVoiceWrap(@"AddMsg语音", wrap);
         }
     } @catch (NSException *exception) {}
     if (orig_AddMsgVoice) orig_AddMsgVoice(self, _cmd, usr, wrap);
 }
 
 static BOOL (*orig_PrepareSend)(id, SEL, id) = NULL;
-static BOOL APIBlockerPrepareSend(id self, SEL _cmd, id wrap) {
-    @try { ABLogVoiceWrap(@"prepareSend", wrap); } @catch (NSException *exception) {}
+static BOOL TweakFixPrepareSend(id self, SEL _cmd, id wrap) {
+    @try { TweakFixLogVoiceWrap(@"prepareSend", wrap); } @catch (NSException *exception) {}
     return orig_PrepareSend ? orig_PrepareSend(self, _cmd, wrap) : YES;
 }
 
 static BOOL (*orig_AudioAddMessageToDB)(id, SEL, id) = NULL;
-static BOOL APIBlockerAudioAddMessageToDB(id self, SEL _cmd, id wrap) {
-    @try { ABLogVoiceWrap(@"音频入库", wrap); } @catch (NSException *exception) {}
+static BOOL TweakFixAudioAddMessageToDB(id self, SEL _cmd, id wrap) {
+    @try { TweakFixLogVoiceWrap(@"音频入库", wrap); } @catch (NSException *exception) {}
     return orig_AudioAddMessageToDB ? orig_AudioAddMessageToDB(self, _cmd, wrap) : YES;
 }
 
 static void (*orig_AddRecordMsg)(id, SEL, id, id) = NULL;
-static void APIBlockerAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
-    ABLogVoiceWrap(@"原生语音创建", wrap);
+static void TweakFixAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
+    TweakFixLogVoiceWrap(@"原生语音创建", wrap);
     if (orig_AddRecordMsg) orig_AddRecordMsg(self, _cmd, usr, wrap);
 }
 
+static void (*orig_TweakFixOnRevokeMsg)(id, SEL, id) = NULL;
+static void TweakFixRevokeDumpTarget(id msgWrap);
+static void TweakFixRevokeDumpRuntimeContext(id self);
+static void (*orig_TweakFixClickEditRevokeContent)(id, SEL, id) = NULL;
+static void (*orig_TweakFixClickEditRevokeContentSysMsg)(id, SEL, id) = NULL;
+
+static BOOL TweakFixRevokeWrapMatchesIDs(id wrap, NSString *msgid, NSString *newmsgid) {
+    if (!wrap) return NO;
+    NSArray<NSString *> *fields = @[@"m_nsMsgSvrId", @"m_nsMsgSvrID", @"m_ui64MesSvrID", @"m_ui64MesSvrId"];
+    for (NSString *field in fields) {
+        NSString *value = TweakFixIdStringFromObject(wrap, field);
+        if (value.length == 0) continue;
+        if (msgid.length > 0 && [value isEqualToString:msgid]) return YES;
+        if (newmsgid.length > 0 && [value isEqualToString:newmsgid]) return YES;
+    }
+    return NO;
+}
+
+static BOOL TweakFixHandleRevokeTipClick(id vc, SEL cmd, id sender) {
+    if (!BlockRevokeEnabled()) return NO;
+    if (!vc || ![vc respondsToSelector:NSSelectorFromString(@"reloadNodeWithMessageWrap:WithTryScroll:ReloadAll:")]) return NO;
+
+    @try {
+        id logic = gTweakFixLastLogicController;
+        if (!logic) {
+            TweakFixLog(@"[Revoke][Jump] 点击提示但无最近聊天逻辑控制器");
+            return NO;
+        }
+        if (![logic respondsToSelector:NSSelectorFromString(@"GetMessageArray")]) {
+            TweakFixLog(@"[Revoke][Jump] 逻辑控制器不响应 GetMessageArray：%@", NSStringFromClass([logic class]) ?: @"?");
+            return NO;
+        }
+
+        NSArray *messages = ((id (*)(id, SEL))objc_msgSend)(logic, NSSelectorFromString(@"GetMessageArray"));
+        if (![messages isKindOfClass:[NSArray class]] || messages.count == 0) {
+            TweakFixLog(@"[Revoke][Jump] GetMessageArray 为空");
+            return NO;
+        }
+
+        [gTweakFixRevokeJumpLock lock];
+        NSArray<NSDictionary *> *entries = [gTweakFixRevokeJumpEntries copy];
+        [gTweakFixRevokeJumpLock unlock];
+        if (entries.count == 0) {
+            TweakFixLog(@"[Revoke][Jump] 没有可跳转的撤回记录");
+            return NO;
+        }
+
+        for (NSDictionary *entry in entries) {
+            NSString *msgid = entry[@"msgid"] ?: @"";
+            NSString *newmsgid = entry[@"newmsgid"] ?: @"";
+            NSString *session = entry[@"session"] ?: @"";
+
+            id targetWrap = nil;
+            for (id wrap in [messages reverseObjectEnumerator]) {
+                NSInteger msgType = TweakFixIntegerFromObject(wrap, @"m_uiMessageType");
+                if (msgType == 10002) continue;
+                if (TweakFixRevokeWrapMatchesIDs(wrap, msgid, newmsgid)) {
+                    targetWrap = wrap;
+                    break;
+                }
+            }
+            if (!targetWrap) {
+                TweakFixLog(@"[Revoke][Jump] 未找到原消息行 session=%@ msgid=%@ newmsgid=%@", session ?: @"(empty)", msgid ?: @"(empty)", newmsgid ?: @"(empty)");
+                continue;
+            }
+
+            id jumpWrap = targetWrap;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                @try {
+                    ((void (*)(id, SEL, id, int, int))objc_msgSend)(
+                        vc,
+                        NSSelectorFromString(@"reloadNodeWithMessageWrap:WithTryScroll:ReloadAll:"),
+                        jumpWrap,
+                        2,
+                        0
+                    );
+                    TweakFixLog(@"[Revoke][Jump] 点击撤回提示，定位到原消息 session=%@ msgid=%@ newmsgid=%@ wrap=%@",
+                                session ?: @"(empty)", msgid ?: @"(empty)", newmsgid ?: @"(empty)", NSStringFromClass([jumpWrap class]) ?: @"?");
+                } @catch (NSException *exception) {
+                    TweakFixLog(@"[Revoke][Jump] 定位调用异常：%@", exception.reason);
+                }
+            });
+            return YES;
+        }
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Revoke][Jump] 点击处理异常：%@", exception.reason);
+    }
+    return NO;
+}
+
+static void TweakFixClickEditRevokeContent(id self, SEL _cmd, id sender) {
+    if (TweakFixHandleRevokeTipClick(self, _cmd, sender)) return;
+    if (orig_TweakFixClickEditRevokeContent) {
+        orig_TweakFixClickEditRevokeContent(self, _cmd, sender);
+    }
+}
+
+static void TweakFixClickEditRevokeContentSysMsg(id self, SEL _cmd, id sender) {
+    if (TweakFixHandleRevokeTipClick(self, _cmd, sender)) return;
+    if (orig_TweakFixClickEditRevokeContentSysMsg) {
+        orig_TweakFixClickEditRevokeContentSysMsg(self, _cmd, sender);
+    }
+}
+
+static void TweakFixOnRevokeMsg(id self, SEL _cmd, id msgWrap) {
+    TweakFixLog(@"[Revoke] 命中 MessageRevokeMgr onRevokeMsg:");
+    @try {
+        TweakFixRevokeDumpTarget(msgWrap);
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Revoke][Diag] 字段读取异常：%@", exception.reason);
+    }
+    @try {
+        TweakFixRevokeDumpRuntimeContext(self);
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Revoke][Diag] 方法列表读取异常：%@", exception.reason);
+    }
+    @try {
+        TweakFixHandleRevokeMessage(msgWrap);
+        TweakFixRegisterRevokeDeleteProtection(msgWrap);
+        TweakFixRegisterRevokeJumpEntry(msgWrap);
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[Revoke] hook 异常：%@", exception.reason);
+    }
+
+    if (orig_TweakFixOnRevokeMsg) {
+        TweakFixLog(@"[Revoke] 调用原始 onRevokeMsg:");
+        orig_TweakFixOnRevokeMsg(self, _cmd, msgWrap);
+    } else {
+        TweakFixLog(@"[Revoke] 原始 onRevokeMsg 为空，未调用");
+    }
+}
+
+static void (*orig_TweakFixAsyncOnDelMsg)(id, SEL, id, id) = NULL;
+static void TweakFixAsyncOnDelMsg(id self, SEL _cmd, id usr, id wrap) {
+    if (TweakFixRevokeShouldProtectDelete(wrap, usr, @"AsyncOnDelMsg:MsgWrap:")) return;
+    if (orig_TweakFixAsyncOnDelMsg) orig_TweakFixAsyncOnDelMsg(self, _cmd, usr, wrap);
+}
+
+static void (*orig_TweakFixDelMsg)(id, SEL, id, id) = NULL;
+static void TweakFixDelMsg(id self, SEL _cmd, id usr, id wrap) {
+    if (TweakFixRevokeShouldProtectDelete(wrap, usr, @"DelMsg:MsgWrap:")) return;
+    if (orig_TweakFixDelMsg) orig_TweakFixDelMsg(self, _cmd, usr, wrap);
+}
+
+static void (*orig_TweakFixDelMsgMsgListDelAll)(id, SEL, id, id, BOOL) = NULL;
+static void TweakFixDelMsgMsgListDelAll(id self, SEL _cmd, id usr, id list, BOOL delAll) {
+    if (!BlockRevokeEnabled() || ![list isKindOfClass:[NSArray class]]) {
+        if (orig_TweakFixDelMsgMsgListDelAll) orig_TweakFixDelMsgMsgListDelAll(self, _cmd, usr, list, delAll);
+        return;
+    }
+    NSMutableArray *remaining = [NSMutableArray array];
+    for (id wrap in (NSArray *)list) {
+        if (TweakFixRevokeShouldProtectDelete(wrap, usr, @"DelMsg:MsgList:DelAll:")) continue;
+        [remaining addObject:wrap];
+    }
+    if (remaining.count == ((NSArray *)list).count) {
+        if (orig_TweakFixDelMsgMsgListDelAll) orig_TweakFixDelMsgMsgListDelAll(self, _cmd, usr, list, delAll);
+        return;
+    }
+    if (remaining.count == 0) {
+        TweakFixLog(@"[Revoke] 已阻止列表全量删除：DelMsg:MsgList:DelAll:");
+        return;
+    }
+    TweakFixLog(@"[Revoke] 过滤受保护消息后继续删除：selector=DelMsg:MsgList:DelAll: remaining=%lu/%lu",
+                (unsigned long)remaining.count, (unsigned long)((NSArray *)list).count);
+    if (orig_TweakFixDelMsgMsgListDelAll) orig_TweakFixDelMsgMsgListDelAll(self, _cmd, usr, remaining, delAll);
+}
+
+static void (*orig_TweakFixDelMsgMsgList)(id, SEL, id, id) = NULL;
+static void TweakFixDelMsgMsgList(id self, SEL _cmd, id usr, id list) {
+    if (!BlockRevokeEnabled() || ![list isKindOfClass:[NSArray class]]) {
+        if (orig_TweakFixDelMsgMsgList) orig_TweakFixDelMsgMsgList(self, _cmd, usr, list);
+        return;
+    }
+    NSMutableArray *remaining = [NSMutableArray array];
+    for (id wrap in (NSArray *)list) {
+        if (TweakFixRevokeShouldProtectDelete(wrap, usr, @"DelMsg:MsgList:")) continue;
+        [remaining addObject:wrap];
+    }
+    if (remaining.count == ((NSArray *)list).count) {
+        if (orig_TweakFixDelMsgMsgList) orig_TweakFixDelMsgMsgList(self, _cmd, usr, list);
+        return;
+    }
+    if (remaining.count == 0) {
+        TweakFixLog(@"[Revoke] 已阻止列表删除：DelMsg:MsgList:");
+        return;
+    }
+    TweakFixLog(@"[Revoke] 过滤受保护消息后继续删除：selector=DelMsg:MsgList: remaining=%lu/%lu",
+                (unsigned long)remaining.count, (unsigned long)((NSArray *)list).count);
+    if (orig_TweakFixDelMsgMsgList) orig_TweakFixDelMsgMsgList(self, _cmd, usr, remaining);
+}
+
+static NSString *TweakFixRevokeReadableObject(id object) {
+    if (!object) return @"(nil)";
+    if ([object isKindOfClass:[NSString class]]) return object;
+    if ([object isKindOfClass:[NSNumber class]]) return [(NSNumber *)object stringValue];
+    return NSStringFromClass([object class]) ?: @"(object)";
+}
+
+// 只读诊断：确认当前微信版本撤回走到的真实 selector 与 msgWrap 身份字段。
+// 不修改任何字段、不新增 hook，避免影响现有撤回提示逻辑。
+static void TweakFixRevokeDumpTarget(id msgWrap) {
+    if (!msgWrap) {
+        TweakFixLog(@"[Revoke][Diag] msgWrap=nil");
+        return;
+    }
+
+    NSArray<NSString *> *objectFields = @[
+        @"m_nsToUsr", @"m_nsFromUsr", @"m_nsRealChatUsr", @"m_nsChatRoomUserName",
+        @"m_nsMsgSvrId", @"m_nsMsgSvrID", @"m_nsContent"
+    ];
+    for (NSString *field in objectFields) {
+        id value = TweakFixGetObject(msgWrap, field);
+        if ([value isKindOfClass:[NSString class]]) {
+            NSString *text = (NSString *)value;
+            if (text.length > 160) text = [[text substringToIndex:160] stringByAppendingString:@"...(truncated)"];
+            TweakFixLog(@"[Revoke][Diag] %@=%@", field, text.length > 0 ? text : @"(empty)");
+        } else if (value) {
+            TweakFixLog(@"[Revoke][Diag] %@<%@>=%@", field, NSStringFromClass([value class]) ?: @"?", TweakFixRevokeReadableObject(value));
+        } else {
+            TweakFixLog(@"[Revoke][Diag] %@=(nil/none)", field);
+        }
+    }
+
+    NSArray<NSString *> *uintFields = @[
+        @"m_uiMesLocalID", @"m_ui64MesSvrID", @"m_ui64MesSvrId", @"m_uiMessageType"
+    ];
+    for (NSString *field in uintFields) {
+        NSInteger number = TweakFixIntegerFromObject(msgWrap, field);
+        TweakFixLog(@"[Revoke][Diag] %@=%ld", field, (long)number);
+    }
+}
+
+static BOOL TweakFixRevokeIsInterestingSelector(NSString *name) {
+    if (name.length == 0) return NO;
+    NSArray<NSString *> *keywords = @[
+        @"evoke", @"Revoke", @"revoke",
+        @"DelMsg", @"delMsg", @"DeleteMsg", @"deleteMsg",
+        @"RemoveMsg", @"removeMsg", @"Delete", @"delete",
+        @"Remove", @"remove", @"Clear", @"clear",
+        @"replace", @"Replace", @"Batch", @"batch",
+        @"Del", @"del"
+    ];
+    for (NSString *keyword in keywords) {
+        if ([name rangeOfString:keyword].location != NSNotFound) return YES;
+    }
+    return NO;
+}
+
+static void TweakFixRevokeDumpMethodList(Class cls, NSString *label) {
+    if (!cls) {
+        TweakFixLog(@"[Revoke][Diag] %@ class 不存在", label ?: @"(unknown)");
+        return;
+    }
+
+    NSMutableArray<NSString *> *interesting = [NSMutableArray array];
+    Class current = cls;
+    while (current) {
+        NSString *currentName = NSStringFromClass(current) ?: @"?";
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(current, &count);
+        NSMutableArray<NSString *> *own = [NSMutableArray array];
+        if (methods) {
+            for (unsigned int i = 0; i < count; i++) {
+                SEL sel = method_getName(methods[i]);
+                NSString *name = NSStringFromSelector(sel) ?: @"";
+                if (!TweakFixRevokeIsInterestingSelector(name)) continue;
+                const char *encoding = method_getTypeEncoding(methods[i]) ?: "?";
+                [own addObject:[NSString stringWithFormat:@"%@ %s", name, encoding]];
+            }
+            free(methods);
+        }
+        [interesting addObject:[NSString stringWithFormat:@"--- %@ (%lu)", currentName, (unsigned long)own.count]];
+        [interesting addObjectsFromArray:own];
+        current = class_getSuperclass(current);
+        if (current == [NSObject class]) {
+            [interesting addObject:@"--- NSObject (skip)"];
+            break;
+        }
+    }
+    TweakFixLog(@"[Revoke][Diag] %@(%@) 继承链候选方法：", label ?: @"(unknown)", NSStringFromClass(cls) ?: @"?");
+    for (NSString *line in interesting) {
+        TweakFixLog(@"[Revoke][Diag]   %@", line);
+    }
+}
+
+static void TweakFixRevokeDumpRuntimeContext(id self) {
+    NSMutableArray<Class> *classes = [NSMutableArray array];
+    if (self) [classes addObject:object_getClass(self)];
+    [classes addObject:NSClassFromString(@"MessageRevokeMgr")];
+    [classes addObject:NSClassFromString(@"CMessageMgr")];
+    [classes addObject:NSClassFromString(@"MessageMgr")];
+    [classes addObject:NSClassFromString(@"MsgMgr")];
+
+    id msgMgr = TweakFixService(@"CMessageMgr");
+    if (msgMgr) [classes addObject:object_getClass(msgMgr)];
+
+    NSMutableArray<Class> *unique = [NSMutableArray array];
+    for (Class cls in classes) {
+        if (!cls || [unique containsObject:cls]) continue;
+        [unique addObject:cls];
+    }
+
+    TweakFixLog(@"[Revoke][Diag] === 命中时方法列表开始 ===");
+    NSUInteger index = 0;
+    for (Class cls in unique) {
+        TweakFixRevokeDumpMethodList(cls, [NSString stringWithFormat:@"class#%lu", (unsigned long)index++]);
+    }
+    TweakFixLog(@"[Revoke][Diag] === 命中时方法列表结束 ===");
+}
+
+static void TweakFixInstallRevokeHooks(void) {
+    Class revokeCls = objc_getClass("MessageRevokeMgr");
+    if (revokeCls) {
+        SEL revokeSel = NSSelectorFromString(@"onRevokeMsg:");
+        if (ClassImplementsMethod(revokeCls, revokeSel)) {
+            MSHookMessageEx(revokeCls, revokeSel, (IMP)&TweakFixOnRevokeMsg, (IMP *)&orig_TweakFixOnRevokeMsg);
+            TweakFixLog(@"[Revoke] 已 hook MessageRevokeMgr onRevokeMsg:");
+        } else {
+            TweakFixLog(@"[Revoke] MessageRevokeMgr 不实现 onRevokeMsg:，跳过安装");
+        }
+    } else {
+        TweakFixLog(@"[Revoke] MessageRevokeMgr 不存在，跳过安装");
+    }
+
+    Class msgCls = objc_getClass("CMessageMgr");
+    if (msgCls) {
+        SEL asyncDelSel = NSSelectorFromString(@"AsyncOnDelMsg:MsgWrap:");
+        if (ClassImplementsMethod(msgCls, asyncDelSel)) {
+            MSHookMessageEx(msgCls, asyncDelSel, (IMP)&TweakFixAsyncOnDelMsg, (IMP *)&orig_TweakFixAsyncOnDelMsg);
+            TweakFixLog(@"[Revoke] 已 hook CMessageMgr AsyncOnDelMsg:MsgWrap:");
+        }
+        SEL delSel = NSSelectorFromString(@"DelMsg:MsgWrap:");
+        if (ClassImplementsMethod(msgCls, delSel)) {
+            MSHookMessageEx(msgCls, delSel, (IMP)&TweakFixDelMsg, (IMP *)&orig_TweakFixDelMsg);
+            TweakFixLog(@"[Revoke] 已 hook CMessageMgr DelMsg:MsgWrap:");
+        }
+        SEL delListDelAllSel = NSSelectorFromString(@"DelMsg:MsgList:DelAll:");
+        if (ClassImplementsMethod(msgCls, delListDelAllSel)) {
+            MSHookMessageEx(msgCls, delListDelAllSel, (IMP)&TweakFixDelMsgMsgListDelAll, (IMP *)&orig_TweakFixDelMsgMsgListDelAll);
+            TweakFixLog(@"[Revoke] 已 hook CMessageMgr DelMsg:MsgList:DelAll:");
+        }
+        SEL delListSel = NSSelectorFromString(@"DelMsg:MsgList:");
+        if (ClassImplementsMethod(msgCls, delListSel)) {
+            MSHookMessageEx(msgCls, delListSel, (IMP)&TweakFixDelMsgMsgList, (IMP *)&orig_TweakFixDelMsgMsgList);
+            TweakFixLog(@"[Revoke] 已 hook CMessageMgr DelMsg:MsgList:");
+        }
+    } else {
+        TweakFixLog(@"[Revoke] CMessageMgr 不存在，跳过删除保护 hook");
+    }
+
+    Class vcCls = objc_getClass("BaseMsgContentViewController");
+    if (!vcCls) {
+        TweakFixLog(@"[Revoke][Jump] BaseMsgContentViewController 不存在，跳过提示点击 hook");
+        return;
+    }
+
+    SEL clickSel = NSSelectorFromString(@"clickEditRevokeContent:");
+    if (ClassImplementsMethod(vcCls, clickSel)) {
+        MSHookMessageEx(vcCls, clickSel, (IMP)&TweakFixClickEditRevokeContent, (IMP *)&orig_TweakFixClickEditRevokeContent);
+        TweakFixLog(@"[Revoke][Jump] 已 hook clickEditRevokeContent:");
+    } else {
+        TweakFixLog(@"[Revoke][Jump] BaseMsgContentViewController 不实现 clickEditRevokeContent:");
+    }
+
+    SEL sysClickSel = NSSelectorFromString(@"clickEditRevokeContentSysMsg:");
+    if (ClassImplementsMethod(vcCls, sysClickSel)) {
+        MSHookMessageEx(vcCls, sysClickSel, (IMP)&TweakFixClickEditRevokeContentSysMsg, (IMP *)&orig_TweakFixClickEditRevokeContentSysMsg);
+        TweakFixLog(@"[Revoke][Jump] 已 hook clickEditRevokeContentSysMsg:");
+    } else {
+        TweakFixLog(@"[Revoke][Jump] BaseMsgContentViewController 不实现 clickEditRevokeContentSysMsg:");
+    }
+}
+
 %ctor {
-    TFLog(@"[APIBlocker] loaded into %@", NSProcessInfo.processInfo.processName);
-    TFLog(@"[APIBlocker] 日志文件：%@", TFLogFilePath());
+    TweakFixMigrateLegacyDefaults();
+    TweakFixLog(@"[TweakFix] loaded into %@", NSProcessInfo.processInfo.processName);
+    TweakFixLog(@"[TweakFix] 日志文件：%@", TweakFixLogFilePath());
+    // 语音来电勿扰模式：系统级兜底，避免微信不走 CXProvider 上报时完全不触发。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        TweakFixInstallDNDCallObserver();
+    });
+    // 撤回拦截需要在类可用时独立安装，不依赖 CMessageMgr。
+    TweakFixInstallRevokeHooks();
+
     // 全局注册：覆盖 NSURLConnection 与默认 NSURLSession
-    [NSURLProtocol registerClass:[APIBlockerURLProtocol class]];
+    [NSURLProtocol registerClass:[TweakFixURLProtocol class]];
 
     // 语音上传/发送失败诊断
     Class recUploadCls = NSClassFromString(@"RecordUploadCDNMgr");
     if (recUploadCls) {
         SEL failTaskSel = NSSelectorFromString(@"OnRecordUploadTaskFail:");
         if (ClassImplementsMethod(recUploadCls, failTaskSel)) {
-            MSHookMessageEx(recUploadCls, failTaskSel, (IMP)&APIBlockerVoiceUploadTaskFail, (IMP *)&orig_VoiceUploadTaskFail);
+            MSHookMessageEx(recUploadCls, failTaskSel, (IMP)&TweakFixVoiceUploadTaskFail, (IMP *)&orig_VoiceUploadTaskFail);
         }
         SEL sendFailSel = NSSelectorFromString(@"SendMsgFail");
         if (ClassImplementsMethod(recUploadCls, sendFailSel)) {
-            MSHookMessageEx(recUploadCls, sendFailSel, (IMP)&APIBlockerVoiceSendFail, (IMP *)&orig_VoiceSendFail);
+            MSHookMessageEx(recUploadCls, sendFailSel, (IMP)&TweakFixVoiceSendFail, (IMP *)&orig_VoiceSendFail);
         }
         SEL progressSel = NSSelectorFromString(@"OnRecordUploadTask:progressChange:total:");
         if (ClassImplementsMethod(recUploadCls, progressSel)) {
-            MSHookMessageEx(recUploadCls, progressSel, (IMP)&APIBlockerVoiceProgress, (IMP *)&orig_VoiceProgress);
+            MSHookMessageEx(recUploadCls, progressSel, (IMP)&TweakFixVoiceProgress, (IMP *)&orig_VoiceProgress);
         }
         SEL finishSel = NSSelectorFromString(@"OnRecordUploadTaskFinish:uploadTask:");
         if (ClassImplementsMethod(recUploadCls, finishSel)) {
-            MSHookMessageEx(recUploadCls, finishSel, (IMP)&APIBlockerVoiceTaskFinish, (IMP *)&orig_VoiceTaskFinish);
+            MSHookMessageEx(recUploadCls, finishSel, (IMP)&TweakFixVoiceTaskFinish, (IMP *)&orig_VoiceTaskFinish);
         }
     }
     Class chatMgrCls = NSClassFromString(@"CMessageMgr");
     if (chatMgrCls) {
         SEL voiceErrSel = NSSelectorFromString(@"AsyncOnSendVoiceError:MsgWrap:ErroNO:");
         if (ClassImplementsMethod(chatMgrCls, voiceErrSel)) {
-            MSHookMessageEx(chatMgrCls, voiceErrSel, (IMP)&APIBlockerVoiceSendError, (IMP *)&orig_VoiceSendError);
+            MSHookMessageEx(chatMgrCls, voiceErrSel, (IMP)&TweakFixVoiceSendError, (IMP *)&orig_VoiceSendError);
         }
         SEL saveVoiceSel = NSSelectorFromString(@"SaveMesVoice:MsgWrap:");
         if (ClassImplementsMethod(chatMgrCls, saveVoiceSel)) {
-            MSHookMessageEx(chatMgrCls, saveVoiceSel, (IMP)&APIBlockerSaveMesVoice, (IMP *)&orig_SaveMesVoice);
+            MSHookMessageEx(chatMgrCls, saveVoiceSel, (IMP)&TweakFixSaveMesVoice, (IMP *)&orig_SaveMesVoice);
         }
         SEL addRecordSel2 = NSSelectorFromString(@"AddRecordMsg:MsgWrap:");
         if (ClassImplementsMethod(chatMgrCls, addRecordSel2)) {
-            MSHookMessageEx(chatMgrCls, addRecordSel2, (IMP)&APIBlockerAddRecordMsg, (IMP *)&orig_AddRecordMsg);
+            MSHookMessageEx(chatMgrCls, addRecordSel2, (IMP)&TweakFixAddRecordMsg, (IMP *)&orig_AddRecordMsg);
         }
         SEL addMsgSel = NSSelectorFromString(@"AddMsg:MsgWrap:");
         if (ClassImplementsMethod(chatMgrCls, addMsgSel)) {
-            MSHookMessageEx(chatMgrCls, addMsgSel, (IMP)&APIBlockerAddMsgVoice, (IMP *)&orig_AddMsgVoice);
+            MSHookMessageEx(chatMgrCls, addMsgSel, (IMP)&TweakFixAddMsgVoice, (IMP *)&orig_AddMsgVoice);
         }
     }
     Class audioSenderCls = NSClassFromString(@"AudioSender");
     if (audioSenderCls) {
         SEL prepSel = NSSelectorFromString(@"prepareSend:");
         if (ClassImplementsMethod(audioSenderCls, prepSel)) {
-            MSHookMessageEx(audioSenderCls, prepSel, (IMP)&APIBlockerPrepareSend, (IMP *)&orig_PrepareSend);
+            MSHookMessageEx(audioSenderCls, prepSel, (IMP)&TweakFixPrepareSend, (IMP *)&orig_PrepareSend);
         }
         SEL dbSel = NSSelectorFromString(@"addMessageToDB:");
         if (ClassImplementsMethod(audioSenderCls, dbSel)) {
-            MSHookMessageEx(audioSenderCls, dbSel, (IMP)&APIBlockerAudioAddMessageToDB, (IMP *)&orig_AudioAddMessageToDB);
+            MSHookMessageEx(audioSenderCls, dbSel, (IMP)&TweakFixAudioAddMessageToDB, (IMP *)&orig_AudioAddMessageToDB);
         }
     }
-    ABVoiceDiag(@"插件加载 v%@", kPluginVersion);
+    TweakFixVoiceDiag(@"插件加载 v%@", kPluginVersion);
 
     // 微信内置浏览器标题栏：隐藏网址（恢复旧版样式）
     g_hiddenURLLabels = [NSHashTable weakObjectsHashTable];
     Class navBarClass = NSClassFromString(@"UINavigationBar");
     if (navBarClass) {
-        MSHookMessageEx(navBarClass, @selector(layoutSubviews), (IMP)&APIBlockerUINavigationBarLayoutSubviews, (IMP *)&orig_UINavigationBarLayoutSubviews);
+        MSHookMessageEx(navBarClass, @selector(layoutSubviews), (IMP)&TweakFixUINavigationBarLayoutSubviews, (IMP *)&orig_UINavigationBarLayoutSubviews);
     }
 
     // 微信插件收纳：注册到 微信->我->插件 页面
     Class mgrClass = NSClassFromString(@"WCPluginsMgr");
     if (mgrClass) {
-        MSHookMessageEx(mgrClass, @selector(init), (IMP)&APIBlockerWCPluginsMgrInit, (IMP *)&orig_WCPluginsMgrInit);
+        MSHookMessageEx(mgrClass, @selector(init), (IMP)&TweakFixWCPluginsMgrInit, (IMP *)&orig_WCPluginsMgrInit);
     }
 
     // 拍一拍 / 群待办 过滤
     Class msgVCClass = NSClassFromString(@"BaseMsgContentViewController");
     SEL addViewModelSel = NSSelectorFromString(@"addChatViewModel:addMoreMsg:");
     if (msgVCClass && ClassImplementsMethod(msgVCClass, addViewModelSel)) {
-        MSHookMessageEx(msgVCClass, addViewModelSel, (IMP)&APIBlockerAddChatViewModel, (IMP *)&orig_AddChatViewModel);
+        MSHookMessageEx(msgVCClass, addViewModelSel, (IMP)&TweakFixAddChatViewModel, (IMP *)&orig_AddChatViewModel);
     } else {
-        TFLog(@"[APIBlocker] 未找到 addChatViewModel:addMoreMsg:，拍一拍过滤未启用");
+        TweakFixLog(@"[TweakFix] 未找到 addChatViewModel:addMoreMsg:，拍一拍过滤未启用");
     }
     Class undoneMgrClass = NSClassFromString(@"WCGroupUndoneMgr");
     SEL undoneListSel = NSSelectorFromString(@"getUndoneListOfGroup:");
     if (undoneMgrClass && ClassImplementsMethod(undoneMgrClass, undoneListSel)) {
-        MSHookMessageEx(undoneMgrClass, undoneListSel, (IMP)&APIBlockerGetUndoneListOfGroup, (IMP *)&orig_GetUndoneListOfGroup);
+        MSHookMessageEx(undoneMgrClass, undoneListSel, (IMP)&TweakFixGetUndoneListOfGroup, (IMP *)&orig_GetUndoneListOfGroup);
     } else {
-        TFLog(@"[APIBlocker] 未找到 getUndoneListOfGroup:，群待办过滤未启用");
+        TweakFixLog(@"[TweakFix] 未找到 getUndoneListOfGroup:，群待办过滤未启用");
     }
 
     // 拍一拍隐藏：行高置 0 + cell 内容隐藏（不动消息数据，也不动列表结构）
     // 锁屏来电界面：名称 / 图标
+    dlopen("/System/Library/Frameworks/CallKit.framework/CallKit", RTLD_LAZY);
     Class providerConfigClass = NSClassFromString(@"CXProviderConfiguration");
     if (providerConfigClass) {
         SEL providerNameSel = NSSelectorFromString(@"setLocalizedName:");
         if (ClassImplementsMethod(providerConfigClass, providerNameSel)) {
-            MSHookMessageEx(providerConfigClass, providerNameSel, (IMP)&APIBlockerSetProviderLocalizedName, (IMP *)&orig_SetProviderLocalizedName);
+            MSHookMessageEx(providerConfigClass, providerNameSel, (IMP)&TweakFixSetProviderLocalizedName, (IMP *)&orig_SetProviderLocalizedName);
         }
         SEL providerIconSel = NSSelectorFromString(@"setIconTemplateImageData:");
         if (ClassImplementsMethod(providerConfigClass, providerIconSel)) {
-            MSHookMessageEx(providerConfigClass, providerIconSel, (IMP)&APIBlockerSetProviderIconTemplate, (IMP *)&orig_SetProviderIconTemplate);
+            MSHookMessageEx(providerConfigClass, providerIconSel, (IMP)&TweakFixSetProviderIconTemplate, (IMP *)&orig_SetProviderIconTemplate);
         }
         SEL providerNameGetSel = NSSelectorFromString(@"localizedName");
         if (ClassImplementsMethod(providerConfigClass, providerNameGetSel)) {
-            MSHookMessageEx(providerConfigClass, providerNameGetSel, (IMP)&APIBlockerGetProviderLocalizedName, (IMP *)&orig_GetProviderLocalizedName);
+            MSHookMessageEx(providerConfigClass, providerNameGetSel, (IMP)&TweakFixGetProviderLocalizedName, (IMP *)&orig_GetProviderLocalizedName);
         }
         SEL providerIconGetSel = NSSelectorFromString(@"iconTemplateImageData");
         if (ClassImplementsMethod(providerConfigClass, providerIconGetSel)) {
-            MSHookMessageEx(providerConfigClass, providerIconGetSel, (IMP)&APIBlockerGetProviderIconTemplate, (IMP *)&orig_GetProviderIconTemplate);
-        }
-        Class providerClass = NSClassFromString(@"CXProvider");
-        SEL providerInitSel = NSSelectorFromString(@"initWithConfiguration:");
-        if (providerClass && ClassImplementsMethod(providerClass, providerInitSel)) {
-            MSHookMessageEx(providerClass, providerInitSel, (IMP)&APIBlockerProviderInitWithConfiguration, (IMP *)&orig_ProviderInitWithConfiguration);
-            TFLog(@"[APIBlocker] 已挂 CXProvider initWithConfiguration:");
-        } else {
-            TFLog(@"[APIBlocker] 未找到 CXProvider initWithConfiguration:");
-        }
-        Class callUpdateClass = NSClassFromString(@"CXCallUpdate");
-        SEL callerNameSel = NSSelectorFromString(@"setLocalizedCallerName:");
-        if (callUpdateClass && ClassImplementsMethod(callUpdateClass, callerNameSel)) {
-            MSHookMessageEx(callUpdateClass, callerNameSel, (IMP)&APIBlockerSetLocalizedCallerName, (IMP *)&orig_SetLocalizedCallerName);
+            MSHookMessageEx(providerConfigClass, providerIconGetSel, (IMP)&TweakFixGetProviderIconTemplate, (IMP *)&orig_GetProviderIconTemplate);
         }
     } else {
-        TFLog(@"[APIBlocker] 未找到 CXProviderConfiguration");
+        TweakFixLog(@"[TweakFix] 未找到 CXProviderConfiguration");
+    }
+
+    Class providerClass = NSClassFromString(@"CXProvider");
+    SEL providerInitSel = NSSelectorFromString(@"initWithConfiguration:");
+    Method providerInitMethod = providerClass ? class_getInstanceMethod(providerClass, providerInitSel) : NULL;
+    if (providerInitMethod) {
+        MSHookMessageEx(providerClass, providerInitSel, (IMP)&TweakFixProviderInitWithConfiguration, (IMP *)&orig_ProviderInitWithConfiguration);
+        TweakFixLog(@"[TweakFix] 已挂 CXProvider initWithConfiguration:");
+    } else {
+        TweakFixLog(@"[TweakFix] 未找到 CXProvider initWithConfiguration:");
+    }
+    Class callUpdateClass = NSClassFromString(@"CXCallUpdate");
+    SEL callerNameSel = NSSelectorFromString(@"setLocalizedCallerName:");
+    Method callerNameMethod = callUpdateClass ? class_getInstanceMethod(callUpdateClass, callerNameSel) : NULL;
+    if (callerNameMethod) {
+        MSHookMessageEx(callUpdateClass, callerNameSel, (IMP)&TweakFixSetLocalizedCallerName, (IMP *)&orig_SetLocalizedCallerName);
+    }
+
+    SEL dndReportSel = NSSelectorFromString(@"reportNewIncomingCallWithUUID:update:completion:");
+    Method dndReportMethod = providerClass ? class_getInstanceMethod(providerClass, dndReportSel) : NULL;
+    if (dndReportMethod) {
+        MSHookMessageEx(providerClass, dndReportSel,
+                        (IMP)&TweakFixReportIncomingCall,
+                        (IMP *)&orig_TweakFixReportIncomingCall);
+        TweakFixLog(@"[DND] 已挂 CXProvider reportNewIncomingCallWithUUID:update:completion:");
+    } else {
+        TweakFixLog(@"[DND] 未找到 CXProvider reportNewIncomingCallWithUUID:update:completion:");
     }
 
     Class chatViewModelClass = NSClassFromString(@"BaseChatViewModel");
     SEL rowHeightSel = NSSelectorFromString(@"rowHeight");
     if (chatViewModelClass && ClassImplementsMethod(chatViewModelClass, rowHeightSel)) {
-        MSHookMessageEx(chatViewModelClass, rowHeightSel, (IMP)&APIBlockerChatViewModelRowHeight, (IMP *)&orig_ChatViewModelRowHeight);
-        TFLog(@"[APIBlocker] 拍一拍隐藏：已挂 rowHeight");
+        MSHookMessageEx(chatViewModelClass, rowHeightSel, (IMP)&TweakFixChatViewModelRowHeight, (IMP *)&orig_ChatViewModelRowHeight);
+        TweakFixLog(@"[TweakFix] 拍一拍隐藏：已挂 rowHeight");
     } else {
-        TFLog(@"[APIBlocker] 未找到 rowHeight，拍一拍行高处理未启用");
+        TweakFixLog(@"[TweakFix] 未找到 rowHeight，拍一拍行高处理未启用");
     }
     Class patCellClass = NSClassFromString(@"AppPatMessageCellView");
     SEL layoutContentSel = NSSelectorFromString(@"layoutContentView");
     if (patCellClass && ClassImplementsMethod(patCellClass, layoutContentSel)) {
-        MSHookMessageEx(patCellClass, layoutContentSel, (IMP)&APIBlockerPatCellLayoutContentView, (IMP *)&orig_PatCellLayoutContentView);
-        TFLog(@"[APIBlocker] 拍一拍隐藏：已挂 AppPatMessageCellView.layoutContentView");
+        MSHookMessageEx(patCellClass, layoutContentSel, (IMP)&TweakFixPatCellLayoutContentView, (IMP *)&orig_PatCellLayoutContentView);
+        TweakFixLog(@"[TweakFix] 拍一拍隐藏：已挂 AppPatMessageCellView.layoutContentView");
     } else {
-        TFLog(@"[APIBlocker] 未找到 AppPatMessageCellView.layoutContentView");
+        TweakFixLog(@"[TweakFix] 未找到 AppPatMessageCellView.layoutContentView");
     }
 
     // 聊天详情页（群 / 私聊）注入“显示拍一拍 / 显示群待办”开关
     Class roomInfoClass = NSClassFromString(@"ChatRoomInfoViewController");
     if (roomInfoClass && ClassImplementsMethod(roomInfoClass, @selector(viewDidAppear:))) {
-        MSHookMessageEx(roomInfoClass, @selector(viewDidAppear:), (IMP)&APIBlockerChatRoomInfoViewDidAppear, (IMP *)&orig_ChatRoomInfoViewDidAppear);
+        MSHookMessageEx(roomInfoClass, @selector(viewDidAppear:), (IMP)&TweakFixChatRoomInfoViewDidAppear, (IMP *)&orig_ChatRoomInfoViewDidAppear);
     }
 
     // 恢复旧版卡包：只替换“我 → 卡包”入口的跳转目标
     Class moreVCClass = NSClassFromString(@"MoreViewController");
     if (moreVCClass) {
-        MSHookMessageEx(moreVCClass, @selector(onCardsEntryClicked), (IMP)&APIBlockerOnCardsEntryClicked, (IMP *)&orig_MoreViewControllerOnCardsEntryClicked);
+        MSHookMessageEx(moreVCClass, @selector(onCardsEntryClicked), (IMP)&TweakFixOnCardsEntryClicked, (IMP *)&orig_MoreViewControllerOnCardsEntryClicked);
     } else {
-        TFLog(@"[APIBlocker] 未找到 MoreViewController，卡包入口 hook 未安装");
+        TweakFixLog(@"[TweakFix] 未找到 MoreViewController，卡包入口 hook 未安装");
     }
 
     // 付款页面显示余额：收付款码页 viewDidAppear: 后注入“剩余 X 元”
     Class payVcClass = NSClassFromString(@"WCPayOfflinePayViewController");
     if (payVcClass && ClassImplementsMethod(payVcClass, @selector(viewDidAppear:))) {
-        MSHookMessageEx(payVcClass, @selector(viewDidAppear:), (IMP)&APIBlockerPayOfflineViewDidAppear, (IMP *)&orig_PayOfflineViewDidAppear);
-        TFLog(@"[APIBlocker] 付款页余额显示：已挂 WCPayOfflinePayViewController");
+        MSHookMessageEx(payVcClass, @selector(viewDidAppear:), (IMP)&TweakFixPayOfflineViewDidAppear, (IMP *)&orig_PayOfflineViewDidAppear);
+        TweakFixLog(@"[TweakFix] 付款页余额显示：已挂 WCPayOfflinePayViewController");
     } else {
-        TFLog(@"[APIBlocker] 未找到 WCPayOfflinePayViewController，付款页余额显示未启用");
+        TweakFixLog(@"[TweakFix] 未找到 WCPayOfflinePayViewController，付款页余额显示未启用");
     }
 
     // 屏蔽服务号收纳页的下方文章（BrandFansMsgSessionViewController）
     Class fansVcClass = NSClassFromString(@"BrandFansMsgSessionViewController");
     if (fansVcClass && ClassImplementsMethod(fansVcClass, @selector(tableView:cellForRowAtIndexPath:))) {
-        MSHookMessageEx(fansVcClass, @selector(tableView:cellForRowAtIndexPath:), (IMP)&APIBlockerFansVcCellForRow, (IMP *)&orig_FansVcCellForRow);
-        TFLog(@"[APIBlocker] 屏蔽服务号文章：已挂 BrandFansMsgSessionViewController");
+        MSHookMessageEx(fansVcClass, @selector(tableView:cellForRowAtIndexPath:), (IMP)&TweakFixFansVcCellForRow, (IMP *)&orig_FansVcCellForRow);
+        TweakFixLog(@"[TweakFix] 屏蔽服务号文章：已挂 BrandFansMsgSessionViewController");
     } else {
-        TFLog(@"[APIBlocker] 未找到 BrandFansMsgSessionViewController，屏蔽服务号文章未启用");
+        TweakFixLog(@"[TweakFix] 未找到 BrandFansMsgSessionViewController，屏蔽服务号文章未启用");
     }
 
     // 长按公众号列表页标题，一键把所有公众号未读标记为已读
     Class brandSessionClass = NSClassFromString(@"BrandSessionViewController");
     if (brandSessionClass && ClassImplementsMethod(brandSessionClass, @selector(viewDidLoad))) {
-        MSHookMessageEx(brandSessionClass, @selector(viewDidLoad), (IMP)&APIBlockerBrandSessionViewDidLoad, (IMP *)&orig_BrandSessionViewDidLoad);
-        MSHookMessageEx(brandSessionClass, @selector(viewDidAppear:), (IMP)&APIBlockerBrandSessionViewDidAppear, (IMP *)&orig_BrandSessionViewDidAppear);
-        TFLog(@"[APIBlocker] 一键已读：已挂 BrandSessionViewController");
+        MSHookMessageEx(brandSessionClass, @selector(viewDidLoad), (IMP)&TweakFixBrandSessionViewDidLoad, (IMP *)&orig_BrandSessionViewDidLoad);
+        MSHookMessageEx(brandSessionClass, @selector(viewDidAppear:), (IMP)&TweakFixBrandSessionViewDidAppear, (IMP *)&orig_BrandSessionViewDidAppear);
+        TweakFixLog(@"[TweakFix] 一键已读：已挂 BrandSessionViewController");
     } else {
-        TFLog(@"[APIBlocker] 未找到 BrandSessionViewController，一键已读未启用");
+        TweakFixLog(@"[TweakFix] 未找到 BrandSessionViewController，一键已读未启用");
     }
 
     // 主页消息一键已读：主消息列表页（NewMainFrameViewController）底部“微信”tab 向上拖动
     Class newMainClass = NSClassFromString(@"NewMainFrameViewController");
     if (newMainClass && ClassImplementsMethod(newMainClass, @selector(viewDidAppear:))) {
-        MSHookMessageEx(newMainClass, @selector(viewDidAppear:), (IMP)&APIBlockerNewMainFrameViewDidAppear, (IMP *)&orig_NewMainFrameViewDidAppear);
-        TFLog(@"[APIBlocker] 主页消息一键已读：已挂 NewMainFrameViewController");
+        MSHookMessageEx(newMainClass, @selector(viewDidAppear:), (IMP)&TweakFixNewMainFrameViewDidAppear, (IMP *)&orig_NewMainFrameViewDidAppear);
+        TweakFixLog(@"[TweakFix] 主页消息一键已读：已挂 NewMainFrameViewController");
     } else {
-        TFLog(@"[APIBlocker] 未找到 NewMainFrameViewController，主页消息一键已读未启用");
+        TweakFixLog(@"[TweakFix] 未找到 NewMainFrameViewController，主页消息一键已读未启用");
     }
 
     // 屏蔽服务号下方文章：订阅号消息流页是 Flutter（BSTimelineFlutterViewController），
@@ -7120,11 +9982,11 @@ static void APIBlockerAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
     if (voipPushClass) {
         Class voipPushMeta = object_getClass(voipPushClass);
         struct { const char *name; IMP hook; void *orig; } classHooks[] = {
-            { "isVoIPLCKAvailable",          (IMP)&APIBlockerIsVoIPLCKAvailable,          &orig_isVoIPLCKAvailable },
-            { "isCallkitAvailable",          (IMP)&APIBlockerIsCallkitAvailable,          &orig_isCallkitAvailable },
-            { "isDeviceCallkitAvailable",    (IMP)&APIBlockerIsDeviceCallkitAvailable,    &orig_isDeviceCallkitAvailable },
-            { "getCallkitSwitchFromService", (IMP)&APIBlockerGetCallkitSwitchFromService, &orig_getCallkitSwitchFromService },
-            { "getIfCanUseCX:isMultiTalk:",  (IMP)&APIBlockerGetIfCanUseCX,               &orig_getIfCanUseCX },
+            { "isVoIPLCKAvailable",          (IMP)&TweakFixIsVoIPLCKAvailable,          &orig_isVoIPLCKAvailable },
+            { "isCallkitAvailable",          (IMP)&TweakFixIsCallkitAvailable,          &orig_isCallkitAvailable },
+            { "isDeviceCallkitAvailable",    (IMP)&TweakFixIsDeviceCallkitAvailable,    &orig_isDeviceCallkitAvailable },
+            { "getCallkitSwitchFromService", (IMP)&TweakFixGetCallkitSwitchFromService, &orig_getCallkitSwitchFromService },
+            { "getIfCanUseCX:isMultiTalk:",  (IMP)&TweakFixGetIfCanUseCX,               &orig_getIfCanUseCX },
         };
         for (size_t i = 0; i < sizeof(classHooks) / sizeof(classHooks[0]); i++) {
             SEL sel = sel_registerName(classHooks[i].name);
@@ -7136,15 +9998,15 @@ static void APIBlockerAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
 
         SEL useLCKSel = NSSelectorFromString(@"useVoIPLCK");
         if (ClassImplementsMethod(voipPushClass, useLCKSel)) {
-            MSHookMessageEx(voipPushClass, useLCKSel, (IMP)&APIBlockerUseVoIPLCK, (IMP *)&orig_useVoIPLCK);
+            MSHookMessageEx(voipPushClass, useLCKSel, (IMP)&TweakFixUseVoIPLCK, (IMP *)&orig_useVoIPLCK);
         }
         SEL setUseLCKSel = NSSelectorFromString(@"setUseVoIPLCK:");
         if (ClassImplementsMethod(voipPushClass, setUseLCKSel)) {
-            MSHookMessageEx(voipPushClass, setUseLCKSel, (IMP)&APIBlockerSetUseVoIPLCK, (IMP *)&orig_setUseVoIPLCK);
+            MSHookMessageEx(voipPushClass, setUseLCKSel, (IMP)&TweakFixSetUseVoIPLCK, (IMP *)&orig_setUseVoIPLCK);
         }
-        TFLog(@"[APIBlocker] CallKit 强制开关已安装（VoIPPushKitNotifyService）");
+        TweakFixLog(@"[TweakFix] CallKit 强制开关已安装（VoIPPushKitNotifyService）");
     } else {
-        TFLog(@"[APIBlocker] 未找到 VoIPPushKitNotifyService，CallKit 开关未安装");
+        TweakFixLog(@"[TweakFix] 未找到 VoIPPushKitNotifyService，CallKit 开关未安装");
     }
 
     // 首页入口补位：只 hook WCMktCardHomeLogicController 自己实现的方法
@@ -7154,58 +10016,104 @@ static void APIBlockerAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
         if (ClassImplementsMethod(cardHomeLogicClass, setterSel)) {
             MSHookMessageEx(cardHomeLogicClass,
                             setterSel,
-                            (IMP)&APIBlockerSetMktCardHomePageResponse,
+                            (IMP)&TweakFixSetMktCardHomePageResponse,
                             (IMP *)&orig_SetMktCardHomePageResponse);
         }
         SEL clickSel = NSSelectorFromString(@"handleHomePageTopCellClickWithIndexPath:");
         if (ClassImplementsMethod(cardHomeLogicClass, clickSel)) {
             MSHookMessageEx(cardHomeLogicClass,
                             clickSel,
-                            (IMP)&APIBlockerHandleHomePageTopCellClick,
+                            (IMP)&TweakFixHandleHomePageTopCellClick,
                             (IMP *)&orig_HandleHomePageTopCellClick);
         }
         SEL storeSel = NSSelectorFromString(@"getHomePageStoreListData");
         if (ClassImplementsMethod(cardHomeLogicClass, storeSel)) {
             MSHookMessageEx(cardHomeLogicClass,
                             storeSel,
-                            (IMP)&APIBlockerGetHomePageStoreListData,
+                            (IMP)&TweakFixGetHomePageStoreListData,
                             (IMP *)&orig_GetHomePageStoreListData);
         }
     } else {
-        TFLog(@"[APIBlocker] 未找到 WCMktCardHomeLogicController，入口补位未启用");
+        TweakFixLog(@"[TweakFix] 未找到 WCMktCardHomeLogicController，入口补位未启用");
     }
 
 
+    // 打开 Url Scheme：只 hook 微信自己实现的 handleOpenURL 入口，保留原生处理
+    Class appDelegateCls = NSClassFromString(@"MicroMessengerAppDelegate");
+    SEL handleOpenURLSel = NSSelectorFromString(@"application:handleOpenURL:bundleID:annotation:");
+    if (appDelegateCls && ClassImplementsMethod(appDelegateCls, handleOpenURLSel)) {
+        MSHookMessageEx(appDelegateCls,
+                        handleOpenURLSel,
+                        (IMP)&TweakFixMicroMessengerHandleOpenURL,
+                        (IMP *)&orig_MicroMessengerHandleOpenURL);
+    } else {
+        TweakFixLog(@"[TweakFix] 未找到 MicroMessengerAppDelegate 的 handleOpenURL 实现，Url Scheme 未安装");
+    }
+
+    // Spotlight：点击索引结果直达聊天 + 启动/回前台自愈
+    if (appDelegateCls) {
+        SEL continueSel = @selector(application:continueUserActivity:restorationHandler:);
+        if (ClassImplementsMethod(appDelegateCls, continueSel)) {
+            MSHookMessageEx(appDelegateCls,
+                            continueSel,
+                            (IMP)&TweakFixSpotlightContinueUserActivity,
+                            (IMP *)&orig_TFSpotlightContinueUserActivity);
+        }
+        SEL didFinishSel = @selector(application:didFinishLaunchingWithOptions:);
+        if (ClassImplementsMethod(appDelegateCls, didFinishSel)) {
+            MSHookMessageEx(appDelegateCls,
+                            didFinishSel,
+                            (IMP)&TweakFixSpotlightDidFinishLaunching,
+                            (IMP *)&orig_TFSpotlightDidFinishLaunching);
+        }
+        SEL didBecomeActiveSel = @selector(applicationDidBecomeActive:);
+        if (ClassImplementsMethod(appDelegateCls, didBecomeActiveSel)) {
+            MSHookMessageEx(appDelegateCls,
+                            didBecomeActiveSel,
+                            (IMP)&TweakFixSpotlightDidBecomeActive,
+                            (IMP *)&orig_TFSpotlightDidBecomeActive);
+        }
+    }
+
     // PluginsInject 兼容能力：本次调整已禁用
 #if 0
-    TFInstallPluginsInjectCompatHooks();
+    TweakFixInstallPluginsInjectCompatHooks();
 #endif
 
     // 兜底：WCPluginsMgr 类延迟加载时，稍后主动注册一次
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!g_registered) {
             id cls = NSClassFromString(@"WCPluginsMgr");
             if (cls) {
-                RegisterAPIBlockerPlugin([cls sharedInstance]);
+                RegisterTweakFixPlugin([cls sharedInstance]);
             }
+        }
+        if (SpotlightContactsEnabled()) {
+            [[TweakFixSpotlightIndexer sharedIndexer] refreshIfNeeded];
+        }
+    });
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (SpotlightContactsEnabled()) {
+            [[TweakFixSpotlightIndexer sharedIndexer] refreshIfNeeded];
         }
     });
 }
 
 // 部分 App 使用自定义 NSURLSessionConfiguration，这里确保协议类也注入进去
-%group ABBase
+%group TweakFixBase
 
 %hook NSURLSessionConfiguration
 
 - (NSArray *)protocolClasses {
     NSArray *classes = %orig;
     for (Class cls in classes) {
-        if (cls == [APIBlockerURLProtocol class]) {
+        if (cls == [TweakFixURLProtocol class]) {
             return classes;
         }
     }
     NSMutableArray *mutableClasses = [classes mutableCopy];
-    [mutableClasses insertObject:[APIBlockerURLProtocol class] atIndex:0];
+    [mutableClasses insertObject:[TweakFixURLProtocol class] atIndex:0];
     return [mutableClasses copy];
 }
 
@@ -7217,9 +10125,9 @@ static void APIBlockerAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
 
 - (id)loadRequest:(NSURLRequest *)request {
     NSURL *url = request.URL;
-    if (URLMatches(url) && APIBlockerEnabled()) {
+    if (URLMatches(url) && TweakFixEnabled()) {
         NSData *body = ResponseBodyData();
-        TFLog(@"[APIBlocker] WKWebView loadRequest BLOCKED %@ -> %@ (%lu bytes)",
+        TweakFixLog(@"[TweakFix] WKWebView loadRequest BLOCKED %@ -> %@ (%lu bytes)",
               url.absoluteString,
               ConfiguredResponseType(),
               (unsigned long)body.length);
@@ -7236,7 +10144,58 @@ static void APIBlockerAddRecordMsg(id self, SEL _cmd, id usr, id wrap) {
 
 %end
 
-%end // ABBase
+// 忽略 CallKit 回拨微信时的二次确认：命中 VoiceVoip_Outgoing_Call_Tips_* 后，
+// 隐藏 MMTipsViewController 内容并调用微信原生确认回调，保持原生 present/dismiss 生命周期。
+%hook NSBundle
+- (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)tableName {
+    if (IgnoreCallKitReconfirmEnabled() && TweakFixIsCallKitReconfirmLocalizedKey(key)) {
+        @try {
+            TweakFixScheduleAutoConfirmCallKitReconfirm(key);
+        } @catch (NSException *exception) {
+            // 自动确认失败不能影响原弹窗与微信流程
+        }
+    }
+    return %orig;
+}
+%end
+
+%hook MMTipsViewController
+- (void)viewWillAppear:(BOOL)animated {
+    UIViewController *tipsVC = (UIViewController *)self;
+    if (TweakFixCallKitReconfirmArmed() && !gCallKitReconfirmDone) {
+        tipsVC.view.hidden = YES;
+        tipsVC.view.alpha = 0.0;
+        tipsVC.view.userInteractionEnabled = NO;
+    }
+    %orig;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    UIViewController *tipsVC = (UIViewController *)self;
+    %orig;
+    if (!IgnoreCallKitReconfirmEnabled() || gCallKitReconfirmDone) return;
+    if (TweakFixCallKitReconfirmArmed()) {
+        tipsVC.view.hidden = YES;
+        tipsVC.view.alpha = 0.0;
+        tipsVC.view.userInteractionEnabled = NO;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            TweakFixTryAutoConfirmCallKitReconfirm();
+        });
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    UIViewController *tipsVC = (UIViewController *)self;
+    if (gCallKitReconfirmDone) {
+        tipsVC.view.hidden = YES;
+        tipsVC.view.alpha = 0.0;
+        tipsVC.view.userInteractionEnabled = NO;
+    }
+}
+%end
+
+%end // TweakFixBase
 
 
 // ============================================================
@@ -7315,6 +10274,11 @@ static BOOL WCLGEnabled(void) {
 	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
 	if ([d objectForKey:kLiquidTabBarKey] != nil) return [d boolForKey:kLiquidTabBarKey];
 	return ([d objectForKey:kWCLGEnabledKey] == nil) ? YES : [d boolForKey:kWCLGEnabledKey];
+}
+
+static BOOL WCLGShouldPatchDesign(void) {
+	if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 26) return NO;
+	return WCLGEnabled();
 }
 
 // 滚动收纳开关：插件「滚动收纳胶囊」设置项（默认开）。开=OnScrollDown(2)，关=Never(1)
@@ -7783,7 +10747,10 @@ static NSDictionary *WCLGPatchedInfoDictionary(NSDictionary *src) {
 	os_unfair_lock_lock(&lock);
 	if (cachedSrc != src) {
 		NSMutableDictionary *m = [src mutableCopy];
-		m[kWCLGDesignKey] = @NO;
+		if (WCLGShouldPatchDesign()) {
+			m[kWCLGDesignKey] = @NO;
+		}
+		m[kTFSpotlightInfoActionKey] = TFSpotlightInfoActionNames();
 		cachedPatched = [m copy];
 		cachedSrc = src;
 	}
@@ -7797,15 +10764,23 @@ static NSDictionary *WCLGPatchedInfoDictionary(NSDictionary *src) {
 %hook NSBundle
 
 - (id)objectForInfoDictionaryKey:(NSString *)key {
-	if ([key isEqualToString:kWCLGDesignKey] && WCLGIsMainBundle(self)) {
+	if (!WCLGIsMainBundle(self)) {
+		return %orig;
+	}
+	if ([key isEqualToString:kWCLGDesignKey] && WCLGShouldPatchDesign()) {
 		return @NO;
+	}
+	if ([key isEqualToString:kTFSpotlightInfoActionKey]) {
+		return TFSpotlightInfoActionNames();
 	}
 	return %orig;
 }
 
 - (NSDictionary *)infoDictionary {
 	NSDictionary *d = %orig;
-	if (d[kWCLGDesignKey] != nil && WCLGIsMainBundle(self)) {
+	if (WCLGIsMainBundle(self) &&
+		((WCLGShouldPatchDesign() && d[kWCLGDesignKey] != nil) ||
+		 d[kTFSpotlightInfoActionKey] == nil)) {
 		return WCLGPatchedInfoDictionary(d);
 	}
 	return d;
@@ -7945,7 +10920,7 @@ static void WCLGTrackTabBar(UITabBar *bar) {
 static BOOL sABOffsetting = NO;
 
 // 识别微信主底栏：全宽 + 位于屏幕底部（适配 8.0.64 等任意 tabbar 类名，不依赖 MMTabBar）
-static BOOL ABIsMainTabBar(UITabBar *bar) {
+static BOOL TweakFixIsMainTabBar(UITabBar *bar) {
 	if (!bar) return NO;
 	CGRect swb = [UIScreen mainScreen].bounds;
 	CGRect f = bar.frame;
@@ -7955,7 +10930,7 @@ static BOOL ABIsMainTabBar(UITabBar *bar) {
 	return YES;
 }
 
-%group ABTabBarOffset
+%group TweakFixTabBarOffset
 %hook UITabBar
 - (void)setFrame:(CGRect)rect {
 	if (sABOffsetting) {
@@ -7963,7 +10938,7 @@ static BOOL ABIsMainTabBar(UITabBar *bar) {
 		return;
 	}
 	%orig(rect);
-	if (!ABIsMainTabBar(self)) return;
+	if (!TweakFixIsMainTabBar(self)) return;
 	sABOffsetting = YES;
 	CGFloat offset = TabBarOffsetEnabled() ? (CGFloat)TabBarOffsetValue() : 0.0;
 	if (offset > 0.5) {
@@ -7977,7 +10952,7 @@ static BOOL ABIsMainTabBar(UITabBar *bar) {
 	sABOffsetting = NO;
 }
 %end
-%end // ABTabBarOffset
+%end // TweakFixTabBarOffset
 
 // ============================================================
 //  底栏 Hook
@@ -8087,10 +11062,12 @@ static BOOL ABIsMainTabBar(UITabBar *bar) {
 //  NSBundle 的 hook 要尽早装，赶在 UIKit 读取 Info.plist 之前。
 // ============================================================
 %ctor {
+	// Spotlight 按钮声明必须始终安装，不能被底栏/iOS26 开关挡住。
+	%init(WCLGBundle);
+
 	if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 26) return;
 	if (!WCLGEnabled()) return;
 
-	%init(WCLGBundle);
 	%init(WCLGTabBar);
 
 	// 收纳动画期间要靠胶囊自己的 layout 来驱动对齐
@@ -8115,20 +11092,20 @@ static BOOL ABIsMainTabBar(UITabBar *bar) {
 		WCLGLog(@"ScrollEdgeEffectView not found, edge effect stays on");
 	}
 }
-%group ABTop
+%group TweakFixTop
 
 // 禁用顶部导航栏按钮的液态玻璃包裹（屏蔽 UIDesignRequiresCompatibility 的副作用）。
 // 只隐藏「液态玻璃层」（类名含 Liquid/Glass/Platter/BackgroundEffect 且非按钮宿主），
 // 保留按钮本身与点击；全程防御性，找不到就不动。附带探针日志定位真实类名。
-static char kABTopPrintedSetKey;
+static char kTweakFixTopPrintedSetKey;
 
-static void ABTopClassify(UIView *v, NSMutableSet *printed) {
+static void TweakFixTopClassify(UIView *v, NSMutableSet *printed) {
     if (!v) return;
     NSString *name = NSStringFromClass([v class]);
     if (name.length == 0) return;
     if (![printed containsObject:name]) {
         [printed addObject:name];
-        TFLog(@"[APIBlocker] nav subview: %@", name);
+        TweakFixLog(@"[TweakFix] nav subview: %@", name);
     }
     // 液态玻璃层特征名
     BOOL glass = [name rangeOfString:@"Liquid"].location != NSNotFound ||
@@ -8161,19 +11138,19 @@ static void ABTopClassify(UIView *v, NSMutableSet *printed) {
     }
     // 递归：液态玻璃可能包在按钮内部的更深层（不止前两层）
     for (UIView *g in [v.subviews copy]) {
-        ABTopClassify(g, printed);
+        TweakFixTopClassify(g, printed);
     }
 }
 
-static void ABTopDeGlaze(UINavigationBar *bar) {
+static void TweakFixTopDeGlaze(UINavigationBar *bar) {
     if (!bar || !TopLiquidEnabled()) return;
-    NSMutableSet *printed = objc_getAssociatedObject(bar, &kABTopPrintedSetKey);
+    NSMutableSet *printed = objc_getAssociatedObject(bar, &kTweakFixTopPrintedSetKey);
     if (!printed) {
         printed = [NSMutableSet set];
-        objc_setAssociatedObject(bar, &kABTopPrintedSetKey, printed, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bar, &kTweakFixTopPrintedSetKey, printed, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     for (UIView *sv in [bar.subviews copy]) {
-        ABTopClassify(sv, printed); // classify 内部递归整棵子树
+        TweakFixTopClassify(sv, printed); // classify 内部递归整棵子树
     }
 }
 
@@ -8181,25 +11158,25 @@ static void ABTopDeGlaze(UINavigationBar *bar) {
 
 - (void)layoutSubviews {
     %orig;
-    @try { ABTopDeGlaze(self); }
-    @catch (NSException *e) { TFLog(@"[APIBlocker] nav deglaze err: %@", e.reason); }
+    @try { TweakFixTopDeGlaze(self); }
+    @catch (NSException *e) { TweakFixLog(@"[TweakFix] nav deglaze err: %@", e.reason); }
 }
 
 %end
 
-%end // ABTop
+%end // TweakFixTop
 
 
 // 收消息 hook：微信收到新消息时转发到外部 Webhook
-%group ABForwardHook
+%group TweakFixForwardHook
 %hook CMessageMgr
 
 - (void)AsyncOnAddMsg:(id)msg MsgWrap:(id)wrap {
     %orig;
     @try {
-        ABForwardHandleIncomingMessage(wrap);
+        TweakFixForwardHandleIncomingMessage(wrap);
     } @catch (NSException *exception) {
-        TFLog(@"[Forward] 转发异常：%@", exception.reason);
+        TweakFixLog(@"[Forward] 转发异常：%@", exception.reason);
     }
 }
 
@@ -8207,33 +11184,33 @@ static void ABTopDeGlaze(UINavigationBar *bar) {
 - (void)AddMsg:(id)usr MsgWrap:(id)wrap {
     %orig;
     @try {
-        unsigned t = (unsigned)ABGetUInt(wrap, @"m_uiMessageType");
+        unsigned t = (unsigned)TweakFixGetUInt(wrap, @"m_uiMessageType");
         if (t == 47) {
             NSString *c = [wrap valueForKey:@"m_nsContent"];
             NSString *src = [wrap valueForKey:@"m_nsMsgSource"];
-            ABNoteSend(@"原生表情消息：to=%@ len=%lu content=%.200@", [wrap valueForKey:@"m_nsToUsr"] ?: @"?", (unsigned long)c.length, c ?: @"");
-            ABNoteSend(@"原生表情副：srcLen=%lu src=%.160@", (unsigned long)src.length, src ?: @"");
+            TweakFixNoteSend(@"原生表情消息：to=%@ len=%lu content=%.200@", [wrap valueForKey:@"m_nsToUsr"] ?: @"?", (unsigned long)c.length, c ?: @"");
+            TweakFixNoteSend(@"原生表情副：srcLen=%lu src=%.160@", (unsigned long)src.length, src ?: @"");
         }
     } @catch (NSException *exception) {
-        TFLog(@"[Probe] AddMsg 诊断异常：%@", exception.reason);
+        TweakFixLog(@"[Probe] AddMsg 诊断异常：%@", exception.reason);
     }
 }
 
 %end
-%end // ABForwardHook
+%end // TweakFixForwardHook
 
 
 // 安装基础 hook 组（NSURLSessionConfiguration / WKWebView + 顶部去液态）——group 定义在文件中部，故在此末尾 ctor 统一 init
 #pragma mark - 微信后台常驻
 
-static NSUInteger gABBackgroundTask = UIBackgroundTaskInvalid;
+static NSUInteger gTweakFixBackgroundTask = UIBackgroundTaskInvalid;
 
-static AVAudioPlayer *gABSilencePlayer = nil;
-static NSTimer *gABKeepAliveTimer = nil;
+static AVAudioPlayer *gTweakFixSilencePlayer = nil;
+static NSTimer *gTweakFixKeepAliveTimer = nil;
 
 // 生成 2 秒静音 WAV（22050Hz / 单声道 / 16bit），用于后台保活
-static NSURL *ABSilentAudioURL(void) {
-    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/TweakfixMedia"];
+static NSURL *TweakFixSilentAudioURL(void) {
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/TweakFixMedia"];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *path = [dir stringByAppendingPathComponent:@"silence_keepalive.wav"];
     if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
@@ -8261,12 +11238,12 @@ static NSURL *ABSilentAudioURL(void) {
     return [NSURL fileURLWithPath:path];
 }
 
-void ABKeepAliveAudioStart(void) {
+void TweakFixKeepAliveAudioStart(void) {
     if (!KeepAliveEnabled()) {
         return;
     }
     @try {
-        if (gABSilencePlayer && gABSilencePlayer.isPlaying) {
+        if (gTweakFixSilencePlayer && gTweakFixSilencePlayer.isPlaying) {
             return;
         }
         AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -8274,46 +11251,46 @@ void ABKeepAliveAudioStart(void) {
                   withOptions:AVAudioSessionCategoryOptionMixWithOthers
                         error:nil];
         [session setActive:YES error:nil];
-        if (!gABSilencePlayer) {
+        if (!gTweakFixSilencePlayer) {
             NSError *err = nil;
-            gABSilencePlayer = [[AVAudioPlayer alloc] initWithContentsOfURL:ABSilentAudioURL() error:&err];
+            gTweakFixSilencePlayer = [[AVAudioPlayer alloc] initWithContentsOfURL:TweakFixSilentAudioURL() error:&err];
             if (err) {
-                TFLog(@"[KeepAlive] 静音音频加载失败：%@", err.localizedDescription);
+                TweakFixLog(@"[KeepAlive] 静音音频加载失败：%@", err.localizedDescription);
             }
-            gABSilencePlayer.numberOfLoops = -1;
-            gABSilencePlayer.volume = 0.0;
-            [gABSilencePlayer prepareToPlay];
+            gTweakFixSilencePlayer.numberOfLoops = -1;
+            gTweakFixSilencePlayer.volume = 0.0;
+            [gTweakFixSilencePlayer prepareToPlay];
         }
-        BOOL ok = [gABSilencePlayer play];
-        TFLog(@"[KeepAlive] 静音音频启动 play=%d playing=%d", ok ? 1 : 0, gABSilencePlayer.isPlaying ? 1 : 0);
+        BOOL ok = [gTweakFixSilencePlayer play];
+        TweakFixLog(@"[KeepAlive] 静音音频启动 play=%d playing=%d", ok ? 1 : 0, gTweakFixSilencePlayer.isPlaying ? 1 : 0);
     } @catch (NSException *e) {
-        TFLog(@"[KeepAlive] 静音音频异常：%@", e.reason);
+        TweakFixLog(@"[KeepAlive] 静音音频异常：%@", e.reason);
     }
 }
 
-void ABKeepAliveAudioStop(void) {
+void TweakFixKeepAliveAudioStop(void) {
     @try {
-        if (gABSilencePlayer) {
-            [gABSilencePlayer stop];
+        if (gTweakFixSilencePlayer) {
+            [gTweakFixSilencePlayer stop];
         }
         AVAudioSession *session = [AVAudioSession sharedInstance];
         [session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
     } @catch (NSException *e) {
-        TFLog(@"[KeepAlive] 停止静音音频异常：%@", e.reason);
+        TweakFixLog(@"[KeepAlive] 停止静音音频异常：%@", e.reason);
     }
-    TFLog(@"[KeepAlive] 静音音频已停止");
+    TweakFixLog(@"[KeepAlive] 静音音频已停止");
 }
 
-static void ABKeepAliveAudioEnsure(void) {
+static void TweakFixKeepAliveAudioEnsure(void) {
     if (!KeepAliveEnabled()) {
         return;
     }
-    if (!gABSilencePlayer || !gABSilencePlayer.isPlaying) {
-        ABKeepAliveAudioStart();
+    if (!gTweakFixSilencePlayer || !gTweakFixSilencePlayer.isPlaying) {
+        TweakFixKeepAliveAudioStart();
     }
 }
 
-void ABKeepAliveTick(void) {
+void TweakFixKeepAliveTick(void) {
     if (!KeepAliveEnabled()) {
         return;
     }
@@ -8321,41 +11298,41 @@ void ABKeepAliveTick(void) {
     if (!app) {
         return;
     }
-    if (gABBackgroundTask != UIBackgroundTaskInvalid) {
-        [app endBackgroundTask:gABBackgroundTask];
-        gABBackgroundTask = UIBackgroundTaskInvalid;
+    if (gTweakFixBackgroundTask != UIBackgroundTaskInvalid) {
+        [app endBackgroundTask:gTweakFixBackgroundTask];
+        gTweakFixBackgroundTask = UIBackgroundTaskInvalid;
     }
-    ABKeepAliveAudioEnsure();
+    TweakFixKeepAliveAudioEnsure();
     __block BOOL handlerRan = NO;
-    gABBackgroundTask = [app beginBackgroundTaskWithExpirationHandler:^{
+    gTweakFixBackgroundTask = [app beginBackgroundTaskWithExpirationHandler:^{
         handlerRan = YES;
-        if (gABBackgroundTask != UIBackgroundTaskInvalid) {
-            [[UIApplication sharedApplication] endBackgroundTask:gABBackgroundTask];
-            gABBackgroundTask = UIBackgroundTaskInvalid;
+        if (gTweakFixBackgroundTask != UIBackgroundTaskInvalid) {
+            [[UIApplication sharedApplication] endBackgroundTask:gTweakFixBackgroundTask];
+            gTweakFixBackgroundTask = UIBackgroundTaskInvalid;
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            ABKeepAliveTick();
+            TweakFixKeepAliveTick();
         });
     }];
-    TFLog(@"[KeepAlive] 申请后台任务：%lu", (unsigned long)gABBackgroundTask);
+    TweakFixLog(@"[KeepAlive] 申请后台任务：%lu", (unsigned long)gTweakFixBackgroundTask);
     // 后台任务通常约 180 秒到期，提前续一次
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!handlerRan && KeepAliveEnabled()) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                ABKeepAliveTick();
+                TweakFixKeepAliveTick();
             });
         }
     });
 }
 
-static void ABSetupKeepAlive(void) {
+static void TweakFixSetupKeepAlive(void) {
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
         if (KeepAliveEnabled()) {
-            ABKeepAliveTick();
-            ABKeepAliveAudioStart();
+            TweakFixKeepAliveTick();
+            TweakFixKeepAliveAudioStart();
         }
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification
@@ -8365,7 +11342,7 @@ static void ABSetupKeepAlive(void) {
         NSNumber *type = note.userInfo[AVAudioSessionInterruptionTypeKey];
         if (type.integerValue == AVAudioSessionInterruptionTypeEnded) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                ABKeepAliveAudioEnsure();
+                TweakFixKeepAliveAudioEnsure();
             });
         }
     }];
@@ -8373,40 +11350,40 @@ static void ABSetupKeepAlive(void) {
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        gABSilencePlayer = nil;
-        ABKeepAliveAudioEnsure();
+        gTweakFixSilencePlayer = nil;
+        TweakFixKeepAliveAudioEnsure();
     }];
-    if (!gABKeepAliveTimer) {
-        gABKeepAliveTimer = [NSTimer scheduledTimerWithTimeInterval:20.0 repeats:YES block:^(NSTimer *t) {
+    if (!gTweakFixKeepAliveTimer) {
+        gTweakFixKeepAliveTimer = [NSTimer scheduledTimerWithTimeInterval:20.0 repeats:YES block:^(NSTimer *t) {
             if (KeepAliveEnabled() && [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
-                ABKeepAliveAudioEnsure();
+                TweakFixKeepAliveAudioEnsure();
             }
         }];
     }
     if (KeepAliveEnabled()) {
-        ABKeepAliveAudioStart();
+        TweakFixKeepAliveAudioStart();
     }
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        if (gABBackgroundTask != UIBackgroundTaskInvalid) {
-            [[UIApplication sharedApplication] endBackgroundTask:gABBackgroundTask];
-            gABBackgroundTask = UIBackgroundTaskInvalid;
+        if (gTweakFixBackgroundTask != UIBackgroundTaskInvalid) {
+            [[UIApplication sharedApplication] endBackgroundTask:gTweakFixBackgroundTask];
+            gTweakFixBackgroundTask = UIBackgroundTaskInvalid;
         }
     }];
 }
 
 %ctor {
-    %init(ABBase);
-    %init(ABTop);
-    %init(ABTabBarOffset); // 底栏下沉：独立于液态开关，始终生效
-    %init(ABForwardHook);
-    %init(ABLogicCapture); // 捕获最近打开的聊天控制器，用于图片按会话名定位
+    %init(TweakFixBase);
+    %init(TweakFixTop);
+    %init(TweakFixTabBarOffset); // 底栏下沉：独立于液态开关，始终生效
+    %init(TweakFixForwardHook);
+    %init(TweakFixLogicCapture); // 捕获最近打开的聊天控制器，用于图片按会话名定位
 
     // 本地发送 API：跟随配置启停（默认开启，端口 8787）
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        ABHTTPRestartServerIfNeeded();
-        ABSetupKeepAlive();
+        TweakFixHTTPRestartServerIfNeeded();
+        TweakFixSetupKeepAlive();
     });
 }

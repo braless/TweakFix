@@ -1,7 +1,7 @@
 #!/bin/bash
 # 构建产物导出：
-#   只把主包（iphoneos-arm，arm64+arm64e）里的 dylib 以 Tweakfix.dylib 的名字
-#   拷贝到 iCloud 云盘的「应用插件」目录，其他文件（带版本号的 dylib、arm64 单架构版）都不再拷贝。
+#   只把 Dopamine rootless 主包（iphoneos-arm64）里的 dylib 以 Tweakfix.dylib 的名字
+#   拷贝到 iCloud 云盘的「应用插件」目录，其他文件都不再拷贝。
 #   文件名保持 Tweakfix.dylib，因为它需要和 Tweakfix.plist 同名才能被 Substrate 加载。
 #
 # 用法：
@@ -33,28 +33,32 @@ cleanup() { rm -rf "$tmp_dir"; }
 trap cleanup EXIT
 
 shopt -s nullglob
-debs=("$PACKAGES_DIR"/"$PACKAGE_ID"_"$VERSION"-*.deb)
+# 只导出 Dopamine rootless 主包（iphoneos-arm64）。
+debs=("$PACKAGES_DIR"/"$PACKAGE_ID"_"$VERSION"-*_iphoneos-arm64.deb)
 if [ ${#debs[@]} -eq 0 ]; then
-    echo "没有找到 $VERSION 的 deb：$PACKAGES_DIR/${PACKAGE_ID}_${VERSION}-*.deb" >&2
+    echo "没有找到 $VERSION 的 rootless deb：$PACKAGES_DIR/${PACKAGE_ID}_${VERSION}-*_iphoneos-arm64.deb" >&2
     exit 1
 fi
+
+latest_deb=""
+for deb in "${debs[@]}"; do
+    if [[ -z "$latest_deb" || "$deb" -nt "$latest_deb" ]]; then
+        latest_deb="$deb"
+    fi
+done
 
 primary_dylib=""
 primary_source=""
 
-for deb in "${debs[@]}"; do
-    extract_dir="$tmp_dir/$(basename "$deb" .deb)"
-    dpkg-deb -x "$deb" "$extract_dir"
-    # rootful 在 Library/...，rootless(Dopamine) 在 var/jb/Library/...，直接按名字找
-    src="$(find "$extract_dir" -name "$DYLIB_NAME" -print -quit)"
-    if [ -z "$src" ] || [ ! -f "$src" ]; then
-        echo "跳过（deb 内没有 dylib）：$deb" >&2
-        continue
-    fi
-    # 始终覆盖：遍历所有匹配的 deb，取最后一个（即版本号/构建号最高、最新打的包）
-    primary_dylib="$src"
-    primary_source="$(basename "$deb")"
-done
+extract_dir="$tmp_dir/$(basename "$latest_deb" .deb)"
+dpkg-deb -x "$latest_deb" "$extract_dir"
+src="$(find "$extract_dir" -name "$DYLIB_NAME" -print -quit)"
+if [ -z "$src" ] || [ ! -f "$src" ]; then
+    echo "deb 内没有 dylib：$latest_deb" >&2
+    exit 1
+fi
+primary_dylib="$src"
+primary_source="$(basename "$latest_deb")"
 
 if [ -z "$primary_dylib" ]; then
     echo "没有可导出的 dylib" >&2
