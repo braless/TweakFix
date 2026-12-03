@@ -26,6 +26,21 @@
 #include <stdlib.h>
 #include <time.h>
 
+extern "C" BOOL WCTabBarGlassEnabled(void);
+extern "C" void WCTabBarGlassSetEnabled(BOOL enabled);
+extern "C" BOOL WCTabBarGlassCapsuleEnabled(void);
+extern "C" void WCTabBarGlassSetCapsuleEnabled(BOOL enabled);
+extern "C" BOOL WCTabBarGlassCapsuleHapticEnabled(void);
+extern "C" void WCTabBarGlassSetCapsuleHapticEnabled(BOOL enabled);
+extern "C" float WCTabBarGlassCapsuleParameterValue(NSInteger parameter);
+extern "C" void WCTabBarGlassSetCapsuleParameterValue(NSInteger parameter, float value);
+extern "C" BOOL WCTabBarGlassHideLargeText(void);
+extern "C" void WCTabBarGlassSetHideLargeText(BOOL hide);
+extern "C" float WCTabBarGlassParameterValue(NSInteger parameter);
+extern "C" void WCTabBarGlassSetParameterValue(NSInteger parameter, float value);
+extern "C" void WCTabBarGlassResetParameters(void);
+extern "C" void WCTabBarGlassRefresh(void);
+
 // 微信插件收纳接口（微信->我->插件）
 @interface WCPluginsMgr : NSObject
 + (instancetype)sharedInstance;
@@ -61,6 +76,7 @@ static NSString *const kCallKitHideIconKey = @"TweakFixCallKitHideIcon";
 static NSString *const kCallDNDEnabledKey = @"TweakFixCallDNDEnabled";
 static NSString *const kCallDNDRejectModeKey = @"TweakFixCallDNDRejectMode";
 static NSString *const kCallDNDAutoReplyKey = @"TweakFixCallDNDAutoReply";
+static NSString *const kVideoCallMirrorKey = @"TweakFixVideoCallMirror";
 static NSString *const kShowPayBalanceKey = @"TweakFixShowPayBalance";
 static NSString *const kBlockServiceArticleKey = @"TweakFixBlockServiceArticle";
 static NSString *const kMarkBrandReadKey = @"TweakFixMarkBrandRead";
@@ -70,13 +86,13 @@ static NSString *const kAutoMarkBrandReadKey = @"TweakFixAutoMarkBrandRead";
 static NSString *const kAutoMarkBrandReadLastKey = @"TweakFixAutoMarkBrandReadLast";
 static NSString *const kMainReadKey = @"TweakFixMainRead";
 static NSString *const kMainReadSpeedKey = @"TweakFixMainReadSpeed";
-static NSString *const kLiquidTabBarKey = @"TweakFixLiquidTabBar";
-static NSString *const kLiquidScrollHideKey = @"TweakFixLiquidScrollHide";
-static NSString *const kLiquidGlassIntensityKey = @"TweakFixLiquidGlassIntensity";
+static NSString *const kAutoReadMessagesKey = @"TweakFixAutoReadMessages";
+static NSString *const kAutoReadMessagesMinutesKey = @"TweakFixAutoReadMessagesMinutes";
+static NSString *const kAutoReadMessagesLastKey = @"TweakFixAutoReadMessagesLast";
 static NSString *const kTopLiquidKey = @"TweakFixTopLiquid";
 static NSString *const kTabBarOffsetKey = @"TweakFixTabBarOffset";
 static NSString *const kTabBarOffsetValueKey = @"TweakFixTabBarOffsetValue";
-static NSString *const kPluginVersion = @"1.2.54";
+static NSString *const kPluginVersion = @"2.0.0";
 
 
 // 兼容旧版本配置：旧前缀用拼接方式构造，源码里不保留旧命名。
@@ -107,9 +123,6 @@ static void TweakFixMigrateLegacyDefaults(void) {
         @"TweakFixHideBrowserURL": @"TweakFixHideBrowserURL",
         @"TweakFixIgnoreCallKitReconfirm": @"TweakFixIgnoreCallKitReconfirm",
         @"TweakFixKeepAliveEnabled": @"TweakFixKeepAliveEnabled",
-        @"TweakFixLiquidGlassIntensity": @"TweakFixLiquidGlassIntensity",
-        @"TweakFixLiquidScrollHide": @"TweakFixLiquidScrollHide",
-        @"TweakFixLiquidTabBar": @"TweakFixLiquidTabBar",
         @"TweakFixLocalAPIEnabled": @"TweakFixLocalAPIEnabled",
         @"TweakFixLocalAPIIP": @"TweakFixLocalAPIIP",
         @"TweakFixLocalAPIPort": @"TweakFixLocalAPIPort",
@@ -225,25 +238,18 @@ static CGFloat MainReadSpeedThreshold(void) {
     return (v >= 50 && v <= 800) ? v : 120.0;
 }
 
-// 原生液态底栏（iOS26 系统 Liquid Glass）：默认开
-static BOOL LiquidTabBarEnabled(void) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:kLiquidTabBarKey] == nil) return YES;
-    return [d boolForKey:kLiquidTabBarKey];
+// 消息自动已读：默认关闭，间隔单位分钟，默认 5，范围 1~1440
+static BOOL AutoReadMessagesEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kAutoReadMessagesKey];
 }
-// 滚动收纳胶囊：下滑收纳成胶囊、上滑恢复。默认开
-static BOOL LiquidScrollHideEnabled(void) {
+
+static NSInteger AutoReadMessagesMinutes(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:kLiquidScrollHideKey] == nil) return YES;
-    return [d boolForKey:kLiquidScrollHideKey];
+    NSInteger v = [d integerForKey:kAutoReadMessagesMinutesKey];
+    if (v < 1 || v > 1440) return 5;
+    return v;
 }
-// 玻璃效果强度：0=系统默认，1~100 手动强度
-static NSInteger LiquidGlassIntensity(void) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:kLiquidGlassIntensityKey] == nil) return 0;
-    NSInteger v = [d integerForKey:kLiquidGlassIntensityKey];
-    return MIN(100, MAX(0, v));
-}
+
 // 顶部去液态：隐藏导航栏按钮上的液态玻璃包裹。默认开
 static BOOL TopLiquidEnabled(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
@@ -316,10 +322,17 @@ static BOOL CallKitHideIconEnabled(void) {
 
 // 勿扰模式 helper 前置声明（实现在本文件后段）
 static void TweakFixLog(NSString *format, ...);
+static NSString *TweakFixAppStateDescription(void);
+static BOOL TweakFixScreenIsLocked(void);
 static id TweakFixService(NSString *className);
 static id TweakFixGetObject(id object, NSString *selectorName);
 static NSString *TweakFixDisplayNameForUsr(NSString *usr);
 static BOOL TweakFixSendTextMessage(NSString *toUser, NSString *text);
+
+// 通话镜像：默认关闭
+static BOOL VideoCallMirrorEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kVideoCallMirrorKey];
+}
 
 // 语音来电勿扰模式：默认关闭
 static BOOL CallDNDEnabled(void) {
@@ -675,6 +688,47 @@ static void TweakFixLog(NSString *format, ...) {
     } @catch (NSException *exception) {
     }
     [logLock unlock];
+}
+
+static NSString *TweakFixAppStateDescription(void) {
+    UIApplicationState state = [UIApplication sharedApplication].applicationState;
+    switch (state) {
+        case UIApplicationStateActive: return @"前台";
+        case UIApplicationStateInactive: return @"非激活";
+        case UIApplicationStateBackground: return @"后台";
+        default: return @"未知";
+    }
+}
+
+static BOOL TweakFixScreenIsLocked(void) {
+    return [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
+}
+
+static NSString *TweakFixKeepAliveStateDescription(void);
+
+static UIBackgroundTaskIdentifier TweakFixBeginForwardBackgroundTask(NSString *reason) {
+    UIApplication *app = [UIApplication sharedApplication];
+    __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+    task = [app beginBackgroundTaskWithExpirationHandler:^{
+        TweakFixLog(@"[Forward] 后台任务过期：%@", reason ?: @"webhook");
+        if (task != UIBackgroundTaskInvalid) {
+            [app endBackgroundTask:task];
+        }
+    }];
+    TweakFixLog(@"[Forward] 申请后台任务：%lu 原因=%@ 状态=%@ 保活=%@",
+                (unsigned long)task,
+                reason ?: @"webhook",
+                TweakFixAppStateDescription(),
+                TweakFixKeepAliveStateDescription());
+    return task;
+}
+
+static void TweakFixEndForwardBackgroundTask(UIBackgroundTaskIdentifier task, NSString *reason) {
+    if (task == UIBackgroundTaskInvalid) {
+        return;
+    }
+    [[UIApplication sharedApplication] endBackgroundTask:task];
+    TweakFixLog(@"[Forward] 结束后台任务：%lu 原因=%@", (unsigned long)task, reason ?: @"webhook");
 }
 
 // =====================================================================
@@ -1282,6 +1336,8 @@ static NSString *gTweakFixLastSendDetail = @"(none)";
 static NSMutableArray<NSString *> *gTweakFixSendTrace = nil;
 // 最近一次出现在聊天界面的逻辑控制器（自带会话上下文），用于发送图片时复用
 static __weak id gTweakFixLastLogicController = nil;
+// 表情发送专用：只在真实点击自定义表情时捕获，避免裸构造控制器触发闪退
+static __weak id gTweakFixLastEmoticonLogicController = nil;
 static void TweakFixNoteSend(NSString *fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -1950,8 +2006,8 @@ static BOOL TweakFixSendStickerAtPath(NSString *toUser, NSString *path, NSData *
     Class emoticonCls = NSClassFromString(@"CEmoticonMgr");
     SEL msgSel = NSSelectorFromString(@"emoticonMsgForImageData:errorMsg:");
     if (!emoticonCls || ![emoticonCls respondsToSelector:msgSel]) {
-        TweakFixNoteSend(@"CEmoticonMgr 表情入口不可用，回退图片消息");
-        return TweakFixSendImageAtPath(toUser, path, data);
+        TweakFixNoteSend(@"CEmoticonMgr 表情入口不可用，GIF 不回退静态图片");
+        return NO;
     }
     // 先把 GIF 作为自定义表情入库，拿到带 MD5 的表情对象，再生成短 XML 的表情消息
     id emoticonOwner = TweakFixService(@"CEmoticonMgr");
@@ -1959,28 +2015,82 @@ static BOOL TweakFixSendStickerAtPath(NSString *toUser, NSString *path, NSData *
         if (!emoticonOwner) { emoticonOwner = [[emoticonCls alloc] init]; }
     } @catch (NSException *e) { emoticonOwner = nil; }
     id addWrap = nil;
-    SEL addCustomSel = NSSelectorFromString(@"AddCustomEmoticonWithData:addEmoticonWrap:isSilently:");
-    if (emoticonOwner && [emoticonOwner respondsToSelector:addCustomSel]) {
+    // 本地微信 arm64 二进制里实际存在的是 5 参版本；2 参 addEmoticonWrap 很可能是 id * 出参。
+    SEL addSel = NSSelectorFromString(@"AddEmoticonWithData:addEmoticonWrap:extFlag:index:isSilently:");
+    if (emoticonOwner && [emoticonOwner respondsToSelector:addSel]) {
         @try {
-            addWrap = ((id (*)(id, SEL, id, id, BOOL))objc_msgSend)(emoticonOwner, addCustomSel, data, nil, YES);
+            Method addMethod = class_getInstanceMethod([emoticonOwner class], addSel);
+            const char *enc = addMethod ? method_getTypeEncoding(addMethod) : NULL;
+            BOOL outParam = NO;
+            if (enc) {
+                // 跳过返回类型与 id/SEL 后，第二个显式参数是第 3 段类型编码。
+                const char *p = enc;
+                int argc = 0;
+                while (*p && argc < 4) {
+                    if (*p == '@' || *p == ':') {
+                        argc++;
+                        p++;
+                    } else if (*p == '^') {
+                        if (argc == 2) outParam = YES;
+                        p++;
+                    } else if ((*p >= '0' && *p <= '9')) {
+                        while (*p >= '0' && *p <= '9') p++;
+                    } else if (*p == 'r' || *p == 'n' || *p == 'N' || *p == 'o' || *p == 'O' || *p == 'R' || *p == 'V') {
+                        p++;
+                    } else {
+                        p++;
+                    }
+                }
+            }
+            TweakFixNoteSend(@"自定义表情入库 typeEncoding=%s outParam=%@", enc ?: "?", outParam ? @"是" : @"否");
+            if (outParam) {
+                id outWrap = nil;
+                id ret = ((id (*)(id, SEL, id, id *, int, int, BOOL))objc_msgSend)(
+                    emoticonOwner, addSel, data, &outWrap, 0, 0, YES
+                );
+                addWrap = outWrap ?: ret;
+            } else {
+                addWrap = ((id (*)(id, SEL, id, id, int, int, BOOL))objc_msgSend)(
+                    emoticonOwner, addSel, data, nil, 0, 0, YES
+                );
+            }
+            TweakFixNoteSend(@"自定义表情入库 wrap=%@", addWrap ? @"有" : @"无");
         } @catch (NSException *e) {
             TweakFixNoteSend(@"自定义表情入库异常：%@", e.reason);
+        }
+    } else {
+        SEL addCustomSel = NSSelectorFromString(@"AddCustomEmoticonWithData:addEmoticonWrap:isSilently:");
+        if (emoticonOwner && [emoticonOwner respondsToSelector:addCustomSel]) {
+            @try {
+                addWrap = ((id (*)(id, SEL, id, id, BOOL))objc_msgSend)(emoticonOwner, addCustomSel, data, nil, YES);
+                TweakFixNoteSend(@"自定义表情入库 fallback：%@", addWrap ? @"有" : @"无");
+            } @catch (NSException *e) {
+                TweakFixNoteSend(@"自定义表情入库 fallback 异常：%@", e.reason);
+            }
         }
     }
     NSString *errMsg = nil;
     id wrap = nil;
-    SEL genSel = NSSelectorFromString(@"genEmoticonMsgForEmoticonWrap:imageData:");
+    SEL genSel = NSSelectorFromString(@"emoticonMsgForEmoticonWrap:imageData:errorMsg:");
+    TweakFixNoteSend(@"webhook 表情分支：typeCode=47 ext=%@ url=%@", path.pathExtension.lowercaseString, path.lastPathComponent);
+    TweakFixNoteSend(@"生成表情消息 selector=%@", NSStringFromSelector(genSel));
     if (addWrap && [emoticonCls respondsToSelector:genSel]) {
         @try {
-            wrap = ((id (*)(id, SEL, id, id))objc_msgSend)(emoticonCls, genSel, addWrap, data);
+            NSString *genErr = nil;
+            wrap = ((id (*)(id, SEL, id, id, NSString **))objc_msgSend)(
+                emoticonCls, genSel, addWrap, data, &genErr
+            );
+            if (!wrap && genErr.length > 0) {
+                errMsg = genErr;
+            }
         } @catch (NSException *e) { wrap = nil; }
     }
     if (!wrap) {
         wrap = ((id (*)(id, SEL, id, NSString **))objc_msgSend)(emoticonCls, msgSel, data, &errMsg);
     }
     if (!wrap) {
-        TweakFixNoteSend(@"表情消息生成失败：%@，回退图片消息", errMsg ?: @"未知原因");
-        return TweakFixSendImageAtPath(toUser, path, data);
+        TweakFixNoteSend(@"表情消息生成失败：%@，GIF 不回退静态图片", errMsg ?: @"未知原因");
+        return NO;
     }
     NSString *selfId = TweakFixCurrentWxid();
     if (selfId.length > 0) {
@@ -1990,58 +2100,69 @@ static BOOL TweakFixSendStickerAtPath(NSString *toUser, NSString *path, NSData *
     TweakFixSetUInt(wrap, @"setM_uiCreateTime:", (unsigned int)[[NSDate date] timeIntervalSince1970]);
     TweakFixSetUInt(wrap, @"setM_uiStatus:", 1);
 
-    // 优先：与图片同路径，直接交给 CMessageMgr 入库（微信内部建消息+排队上传）
-    id cm = TweakFixService(@"CMessageMgr");
-    if (!cm) {
-        Class cmCls = NSClassFromString(@"CMessageMgr");
-        if ([cmCls respondsToSelector:NSSelectorFromString(@"sharedInstance")]) {
-            cm = ((id (*)(id, SEL))objc_msgSend)(cmCls, NSSelectorFromString(@"sharedInstance"));
+    // 优先走实测入口：-[BaseMsgContentLogicController SendEmoticonMessage:]
+    // 只有这个入口会完整触发微信自定义表情（含动图）发送链路。
+    NSString *contentForLog = [wrap valueForKey:@"m_nsContent"] ?: @"";
+    TweakFixNoteSend(@"表情 wrap 诊断：contentLen=%lu addWrap=%@ content=%.160@", (unsigned long)contentForLog.length, addWrap ? @"1" : @"0", contentForLog);
+    NSString *srcForLog = [wrap valueForKey:@"m_nsMsgSource"] ?: @"";
+    TweakFixNoteSend(@"表情 wrap 副诊断：srcLen=%lu src=%.120@ type=%u",
+                     (unsigned long)srcForLog.length,
+                     srcForLog,
+                     (unsigned)TweakFixGetUInt(wrap, @"m_uiMessageType"));
+    @try {
+        // 只使用真实表情发送链路捕获的控制器。
+        // 裸 alloc/init 出来的控制器缺少微信内部状态，曾经导致闪退，禁止使用。
+        id logic = gTweakFixLastEmoticonLogicController;
+        id contactMgr = TweakFixService(@"CContactMgr");
+        SEL contactSel = NSSelectorFromString(@"getContactByName:");
+        id contact = (contactMgr && [contactMgr respondsToSelector:contactSel])
+            ? ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, contactSel, toUser) : nil;
+        if (!contact && contactMgr) {
+            SEL fbSel = NSSelectorFromString(@"getContactByNameFromDB:");
+            if ([contactMgr respondsToSelector:fbSel]) {
+                @try { contact = ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, fbSel, toUser); } @catch (NSException *e) { contact = nil; }
+            }
+            if (!contact && [contactMgr respondsToSelector:NSSelectorFromString(@"getContactByNameFromCache:")]) {
+                @try { contact = ((id (*)(id, SEL, id))objc_msgSend)(contactMgr, NSSelectorFromString(@"getContactByNameFromCache:"), toUser); } @catch (NSException *e) { contact = nil; }
+            }
         }
-    }
-    SEL addSel = NSSelectorFromString(@"AddMsg:MsgWrap:");
-    if (cm && [cm respondsToSelector:addSel]) {
-        @try {
-            NSString *content = [wrap valueForKey:@"m_nsContent"];
-            NSString *src = [wrap valueForKey:@"m_nsMsgSource"];
-            TweakFixNoteSend(@"表情 wrap 诊断：contentLen=%lu addWrap=%@ content=%.160@", (unsigned long)content.length, addWrap ? @"1" : @"0", content ?: @"");
-            TweakFixNoteSend(@"表情 wrap 副诊断：srcLen=%lu src=%.120@ type=%u", (unsigned long)src.length, src ?: @"", (unsigned)TweakFixGetUInt(wrap, @"m_uiMessageType"));
-            ((void (*)(id, SEL, id, id))objc_msgSend)(cm, addSel, toUser, wrap);
-            TweakFixNoteSend(@"表情消息已入库：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                SEL lastSel = NSSelectorFromString(@"GetLastMsgToUsr:");
-                if ([cm respondsToSelector:lastSel]) {
-                    id last = ((id (*)(id, SEL, id))objc_msgSend)(cm, lastSel, toUser);
-                    unsigned lid = last ? (unsigned)TweakFixGetUInt(last, @"m_uiMesLocalID") : 0;
-                    unsigned mt = last ? (unsigned)TweakFixGetUInt(last, @"m_uiMessageType") : 0;
-                    TweakFixNoteSend(@"表情复核：localID=%u type=%u", lid, mt);
-                }
-            });
-            return YES;
-        } @catch (NSException *e) {
-            TweakFixNoteSend(@"表情入库异常：%@", e.reason);
+        // 只允许使用缓存命中的现成控制器；GetLogicController: 和
+        // GenOtherBaseMsgControllerByContact:... 会构造缺少内部状态的控制器，历史上导致闪退。
+        id logicMgr = TweakFixService(@"MMMsgLogicManager");
+        if (!logic && logicMgr && contact) {
+            SEL cacheSel = NSSelectorFromString(@"GetLogicControllerFromCacheWithContact:");
+            if ([logicMgr respondsToSelector:cacheSel]) {
+                @try { logic = ((id (*)(id, SEL, id))objc_msgSend)(logicMgr, cacheSel, contact); } @catch (NSException *e) { logic = nil; }
+            }
         }
-    }
-    BOOL added = TweakFixAddMessageWrapToSend(wrap, toUser);
-    id msgMgr = TweakFixService(@"CMessageMgr");
-    id uploadMgr = TweakFixGetObject(msgMgr, @"m_oEmoticonUploadMgr");
-    SEL startSel = NSSelectorFromString(@"StartUpload:");
-    SEL insertSel = NSSelectorFromString(@"InsertMessageToUploadQueue:");
-    SEL checkSel = NSSelectorFromString(@"CheckUpload");
-    if (added && uploadMgr && [uploadMgr respondsToSelector:startSel]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(uploadMgr, startSel, wrap);
-        TweakFixNoteSend(@"表情已提交上传：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
-        return YES;
-    }
-    if (added && uploadMgr && [uploadMgr respondsToSelector:insertSel]) {
-        BOOL inserted = ((BOOL (*)(id, SEL, id))objc_msgSend)(uploadMgr, insertSel, wrap);
-        if (inserted && [uploadMgr respondsToSelector:checkSel]) {
-            ((void (*)(id, SEL))objc_msgSend)(uploadMgr, checkSel);
+        // 只有当前控制器上下文确实是目标会话才复用，避免把表情发错聊天
+        SEL chatSel = NSSelectorFromString(@"getChatName");
+        NSString *logicChat = nil;
+        if (logic && [logic respondsToSelector:chatSel]) {
+            @try { logicChat = ((id (*)(id, SEL))objc_msgSend)(logic, chatSel); } @catch (NSException *e) { logicChat = nil; }
         }
-        TweakFixNoteSend(@"表情已加入上传队列：%@（inserted=%@）", path.lastPathComponent, inserted ? @"1" : @"0");
-        return inserted;
+        if (logicChat.length == 0) {
+            logicChat = [logic valueForKey:@"m_nsChatName"] ?: [logic valueForKey:@"m_nsToUsr"];
+        }
+        if (logic && logicChat.length > 0 && ![logicChat isEqualToString:toUser]) {
+            logic = nil;
+        }
+        if (logic) {
+            SEL sendSel = NSSelectorFromString(@"SendEmoticonMessage:");
+            TweakFixNoteSend(@"表情控制器：class=%@ sendSel=%@", NSStringFromClass([logic class]), [logic respondsToSelector:sendSel] ? @"有" : @"无");
+            if ([logic respondsToSelector:sendSel]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(logic, sendSel, wrap);
+                TweakFixNoteSend(@"已走真实表情入口 SendEmoticonMessage：%@（%lu bytes）", path.lastPathComponent, (unsigned long)data.length);
+                return YES;
+            }
+        } else {
+            TweakFixNoteSend(@"未取得表情发送控制器，GIF 不回退旧链路");
+        }
+    } @catch (NSException *e) {
+        TweakFixNoteSend(@"SendEmoticonMessage 异常：%@，GIF 不回退旧链路", e.reason);
     }
-    TweakFixNoteSend(@"表情上传管理器不可用，回退图片消息");
-    return TweakFixSendImageAtPath(toUser, path, data);
+    TweakFixNoteSend(@"GIF 表情链路不可用，未发送静态图片");
+    return NO;
 }
 
 static UIImage *TweakFixVideoThumbnail(NSString *path, double *outDuration) {
@@ -2241,7 +2362,8 @@ static BOOL TweakFixSendFileAtPath(NSString *toUser, NSString *path) {
 }
 
 // 下载远端媒体到本地缓存后再发送
-static void TweakFixDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NSString *urlString) {
+static void TweakFixDownloadAndSendMedia(NSString *toUser, NSInteger initialMsgType, NSString *urlString) {
+    __block NSInteger msgType = initialMsgType;
     // 中文/空格路径必须先转义，否则 NSURL 解析失败会导致请求被静默丢弃
     NSString *encoded = [urlString stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
     NSURL *url = [NSURL URLWithString:encoded ?: urlString];
@@ -2261,6 +2383,10 @@ static void TweakFixDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NS
         if (ext.length == 0) {
             ext = (msgType == 43) ? @"mp4" : @"jpg";
         }
+        // GIF 必须走表情链路，避免以图片消息发送后被微信当普通图片压缩成静态图
+        if ([ext isEqualToString:@"gif"]) {
+            msgType = 47;
+        }
         NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/TweakFixMedia"];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
         NSString *name = [NSString stringWithFormat:@"%lld_%ld.%@",
@@ -2277,9 +2403,8 @@ static void TweakFixDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NS
         TweakFixLog(@"[Forward] 媒体已缓存：%@ (%lu bytes)", path, (unsigned long)data.length);
         TweakFixNoteSend(@"媒体已缓存：%@（%lu bytes），准备发送", name, (unsigned long)data.length);
         dispatch_async(dispatch_get_main_queue(), ^{
-            BOOL isGif = [path.pathExtension.lowercaseString isEqualToString:@"gif"];
-            if (msgType == 47 || isGif) {
-                // 按后缀判断：GIF 动图走表情链路，静态图（jpg/png/webp）走图片链路
+            if (msgType == 47) {
+                // 只有表情类型走自定义表情链路；显式 type=image 的 GIF 仍按图片发送
                 TweakFixSendStickerAtPath(toUser, path, data);
             } else if (msgType == 3) {
                 TweakFixSendImageAtPath(toUser, path, data);
@@ -2299,26 +2424,50 @@ static void TweakFixDownloadAndSendMedia(NSString *toUser, NSInteger msgType, NS
 
 // 群消息里取真实发送人（尝试解析 msgSource 中的 fromusername）
 static NSString *TweakFixExtractGroupSender(id wrap, NSString *fallback) {
+    // WeChatFerry / wxid 协议里群里真正发送人是 msgsource 的 fromusername。
+    // 新版微信字段可能叫 m_nsMsgSource，也可能直接放在内容中的 <msgsource> 节点。
+    NSMutableArray<NSString *> *sources = [NSMutableArray array];
     NSString *source = TweakFixGetObject(wrap, @"m_nsMsgSource");
-    if (![source isKindOfClass:[NSString class]] || source.length == 0) {
-        return fallback;
+    if ([source isKindOfClass:[NSString class]] && source.length > 0) [sources addObject:source];
+
+    NSString *content = TweakFixGetObject(wrap, @"m_nsContent");
+    if ([content isKindOfClass:[NSString class]] && content.length > 0 &&
+        [content rangeOfString:@"<msgsource"].location != NSNotFound) {
+        [sources addObject:content];
     }
-    NSArray *patterns = @[
-        @"fromusername=\"([^\"]+)\"",
-        @"<fromusername>([^<]+)</fromusername>",
-        @"username=\"([^\"]+)\""
+
+    // 兼容纯文本 / CDATA / XML 节点 / 属性写法，避免把 <![CDATA[...]]> 整段当成用户名。
+    NSArray<NSString *> *patterns = @[
+        @"<fromusername>\\s*(?:<!\\[CDATA\\[)?\\s*([^<\\]\\s]+)\\s*(?:\\]\\]>)?\\s*</fromusername>",
+        @"<fromusername[^>]*fromusername=\"([^\"]+)\"",
+        @"fromusername\\s*=\\s*[\"'](?:<!\\[CDATA\\[)?([^\"'\\]\\s<]+)(?:\\]\\]>)?[\"']",
+        @"<fromusr>\\s*(?:<!\\[CDATA\\[)?\\s*([^<\\]\\s]+)\\s*(?:\\]\\]>)?\\s*</fromusr>"
     ];
-    for (NSString *pattern in patterns) {
-        NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:NULL];
-        NSTextCheckingResult *result = [regex firstMatchInString:source options:0 range:NSMakeRange(0, source.length)];
-        if (result && result.numberOfRanges > 1) {
-            NSString *value = [source substringWithRange:[result rangeAtIndex:1]];
-            if (value.length > 0 && IsGroupChatName(value) == NO) {
-                return value;
+    for (NSString *text in sources) {
+        for (NSString *pattern in patterns) {
+            NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:NULL];
+            NSTextCheckingResult *result = [regex firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+            if (result && result.numberOfRanges > 1) {
+                NSString *value = [text substringWithRange:[result rangeAtIndex:1]];
+                value = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (value.length > 0 && !IsGroupChatName(value)) return value;
             }
         }
     }
-    return fallback;
+
+    // 再由微信消息 wrap 上常见的真实发送人字段兜底；任何 @chatroom 都不是发送人。
+    for (NSString *key in @[ @"m_nsRealChatUsr", @"m_nsRealSenderUsr", @"m_nsSendUsr", @"m_nsFromUsername", @"m_nsFromUsr" ]) {
+        NSString *value = TweakFixGetObject(wrap, key);
+        if ([value isKindOfClass:[NSString class]] && value.length > 0 && !IsGroupChatName(value)) {
+            return value;
+        }
+    }
+
+    // 最后才接受 fallback；如果连 fallback 都是群 ID，返回空，绝不把群 ID 当 user_id。
+    if ([fallback isKindOfClass:[NSString class]] && fallback.length > 0 && !IsGroupChatName(fallback)) {
+        return fallback;
+    }
+    return @"";
 }
 
 // 联系人 / 群聊显示名（备注 > 昵称 > 原始 ID）
@@ -3534,14 +3683,21 @@ static void TweakFixForwardPostJSON(NSDictionary *payload) {
     [request setValue:@"TweakFix/1.0" forHTTPHeaderField:@"User-Agent"];
     request.HTTPBody = body;
 
+    UIBackgroundTaskIdentifier bgTask = TweakFixBeginForwardBackgroundTask(@"webhook POST");
+    TweakFixLog(@"[Forward] Webhook 请求开始 状态=%@ 锁屏=%@ 保活=%@",
+                TweakFixAppStateDescription(),
+                TweakFixScreenIsLocked() ? @"是" : @"否",
+                TweakFixKeepAliveStateDescription());
+
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
                                                              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         if (error) {
-            TweakFixLog(@"[Forward] Webhook 推送失败(%ld)：%@", (long)status, error.localizedDescription);
+            TweakFixLog(@"[Forward] Webhook 推送失败(%ld)：%@ 状态=%@", (long)status, error.localizedDescription, TweakFixAppStateDescription());
         } else {
-            TweakFixLog(@"[Forward] Webhook 推送成功(%ld)：%@", (long)status, payload[@"chat_id"] ?: @"");
+            TweakFixLog(@"[Forward] Webhook 推送成功(%ld)：%@ 状态=%@", (long)status, payload[@"chat_id"] ?: @"", TweakFixAppStateDescription());
         }
+        TweakFixEndForwardBackgroundTask(bgTask, @"webhook completion");
     }];
     [task resume];
 }
@@ -3551,6 +3707,11 @@ static void TweakFixForwardHandleIncomingMessage(id wrap) {
     if (!wrap || !ForwardEnabled() || ForwardWebhook().length == 0) {
         return;
     }
+
+    TweakFixLog(@"[Forward] 收到消息入口 状态=%@ 锁屏=%@ 保活=%@",
+                TweakFixAppStateDescription(),
+                TweakFixScreenIsLocked() ? @"是" : @"否",
+                TweakFixKeepAliveStateDescription());
 
     NSString *from = TweakFixGetObject(wrap, @"m_nsFromUsr") ?: @"";
     NSString *to = TweakFixGetObject(wrap, @"m_nsToUsr") ?: @"";
@@ -3638,6 +3799,12 @@ static void TweakFixForwardHandleIncomingMessage(id wrap) {
     }
     NSString *userName = TweakFixDisplayNameForUsr(sender);
     NSString *chatName = TweakFixDisplayNameForUsr(chat);
+    if (isGroup) {
+        NSString *rawSource = TweakFixGetObject(wrap, @"m_nsMsgSource") ?: @"";
+        NSString *rawContent = TweakFixGetObject(wrap, @"m_nsContent") ?: @"";
+        TweakFixLog(@"[Forward][Diag] group=%@ from=%@ realChat=%@ sender=%@ source=%.200@ content=%.200@",
+                    chat, from, realChat, sender, rawSource, rawContent);
+    }
     NSDictionary *payload = @{
         @"id"        : @(msgId),
         @"type"      : @(typeCode),
@@ -3776,6 +3943,8 @@ static NSInteger TweakFixTypeCodeFromValue(id value) {
     if ([text isEqualToString:@"image"] || [text isEqualToString:@"photo"] || [text isEqualToString:@"3"]) return 3;
     if ([text isEqualToString:@"voice"] || [text isEqualToString:@"audio"] || [text isEqualToString:@"34"]) return 34;
     if ([text isEqualToString:@"video"] || [text isEqualToString:@"43"]) return 43;
+    if ([text isEqualToString:@"gif"]) return 47;
+    if ([text isEqualToString:@"sticker"] || [text isEqualToString:@"emoticon"] || [text isEqualToString:@"47"]) return 47;
     if ([text isEqualToString:@"link"] || [text isEqualToString:@"app"] || [text isEqualToString:@"49"]) return 49;
     return 1;
 }
@@ -3798,11 +3967,16 @@ static NSDictionary *TweakFixHandleSendPayload(NSDictionary *body) {
     NSString *toUser = TweakFixFirstString(body, @[ @"to", @"wxid", @"chatId", @"chat", @"toUser", @"userName" ]);
     NSString *content = TweakFixFirstString(body, @[ @"content", @"text", @"message" ]);
     NSString *mediaURL = TweakFixFirstString(body, @[ @"url", @"mediaUrl", @"media", @"imageUrl", @"videoUrl" ]);
-    NSInteger typeCode = TweakFixTypeCodeFromValue(body[@"type"] ?: body[@"msgType"] ?: @1);
+    id rawType = body[@"type"] ?: body[@"msgType"];
+    NSInteger typeCode = TweakFixTypeCodeFromValue(rawType ?: @1);
 
     // 统一约定：图片/表情/视频/语音的地址也放在 content 里；未单独提供 url 时取 content
     if (mediaURL.length == 0 && ([content hasPrefix:@"http://"] || [content hasPrefix:@"https://"])) {
         mediaURL = content;
+    }
+    // GIF 默认按自定义表情/动图发送；即便显式传了图片类型也纠正为表情类型
+    if ([[[mediaURL pathExtension] lowercaseString] isEqualToString:@"gif"]) {
+        typeCode = 47;
     }
 
     if (toUser.length == 0) {
@@ -4474,7 +4648,9 @@ static NSInteger TweakFixSchemeMediaTypeForAttach(NSString *attach) {
     if (u.path.length > 0) path = u.path;
     NSString *ext = path.pathExtension.lowercaseString;
     NSArray *videoExts = @[@"mp4", @"mov", @"m4v", @"avi", @"mkv", @"webm", @"mpg", @"mpeg"];
-    return [videoExts containsObject:ext] ? 43 : 3;
+    if ([videoExts containsObject:ext]) return 43;
+    if ([ext isEqualToString:@"gif"]) return 47;
+    return 3;
 }
 
 static void TweakFixHandleUrlSchemeAction(NSURL *url) {
@@ -5820,6 +5996,14 @@ typedef NS_ENUM(NSInteger, TweakFixSection) {
     %orig;
     gTweakFixLastLogicController = self;
 }
+
+// 自定义表情包的真实底层入口，HOOK_GUIDE.md 已实测确认。
+// 只有用户实际发送过表情时才会走到这里，因此这里捕获到的 self 具备完整微信内部状态。
+- (void)SendEmoticonMessage:(id)msgWrap {
+    %orig;
+    gTweakFixLastEmoticonLogicController = self;
+    TweakFixNoteSend(@"已捕获真实表情发送控制器：%@", NSStringFromClass(object_getClass(self)));
+}
 %end
 
 %hook BypMsgContentLogicController
@@ -5832,7 +6016,7 @@ typedef NS_ENUM(NSInteger, TweakFixSection) {
 
 static NSString *TweakFixForwardSectionTitle(NSInteger section) {
     switch (section) {
-        case TweakFixSectionInterface:   return @"界面";
+        case TweakFixSectionInterface:   return @"界面显示";
         case TweakFixSectionCallKit:     return @"语音来电";
         case TweakFixSectionChat:        return @"聊天显示";
         case TweakFixSectionResponse:    return @"拦截响应";
@@ -6088,10 +6272,11 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
                 @[@0, @1],               // 卡包
                 @[@2, @3],               // 支付与订阅号
                 @[@4, @5, @6, @7, @8, @9], // 已读
-                @[@10, @11, @12, @13, @14, @15], // 底栏与界面
+                @[@10, @11, @12, @13, @14, @15, @16, @17, @18, @19, @20, @21, @22, @23, @24], // 底栏与界面
+                @[@25, @26],              // 消息自动已读
             ];
         case TweakFixSectionCallKit:
-            return @[@[@0, @1, @2, @3, @4], @[@5, @6, @7]];  // 系统来电 / 勿扰模式
+            return @[@[@0, @1, @2, @3, @4, @5], @[@6, @7, @8]];  // 系统来电 / 勿扰模式
         case TweakFixSectionChat:
             return @[@[@0, @1], @[@2, @3], @[@4], @[@5, @6]]; // 群聊显示 / 通讯录 / 其他 / 拦截撤回
         case TweakFixSectionResponse:
@@ -6124,7 +6309,7 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
     }
     switch (_displaySection) {
         case TweakFixSectionMaster:      return @[@"总开关"];
-        case TweakFixSectionInterface:   return @[@"卡包", @"支付与订阅号", @"已读", @"底栏与界面"];
+        case TweakFixSectionInterface:   return @[@"卡包", @"支付与订阅号", @"已读", @"底栏与界面", @"消息自动已读"];
         case TweakFixSectionCallKit:     return @[@"系统来电", @"勿扰模式"];
         case TweakFixSectionChat:        return @[@"群聊显示", @"通讯录", @"其他", @"拦截撤回"];
         case TweakFixSectionResponse:    return @[@"拦截响应"];
@@ -6197,7 +6382,7 @@ static NSString *TweakFixPluginHelpText(void) {
     @"· 上滑灵敏度：触发主页一键已读所需的上滑速度阈值，50~800，越小越灵敏。\n"
     @"· 开启 Spotlight：把微信联系人索引到系统桌面 Spotlight，可在桌面搜索中直接搜到联系人。首次开启需等待系统 Spotlight 建索引；支持备注、昵称、拼音搜索，点击搜索结果进入聊天。\n\n"
     @"【语音来电】\n"
-    @"微信在部分设备上用 LiveCommunicationKit（App 内顶部浮窗）接来电。开启“强制系统来电”后，语音/视频来电在系统电话界面显示。“微信音频/微信视频”那行来自 CXProviderConfiguration.localizedName，图标来自 iconTemplateImageData。开启“忽略二次确认”后，从系统来电回拨微信时不再显示“语音通话”确认弹窗，直接继续拨号。\n\n"
+    @"微信在部分设备上用 LiveCommunicationKit（App 内顶部浮窗）接来电。开启“强制系统来电”后，语音/视频来电在系统电话界面显示。“微信音频/微信视频”那行来自 CXProviderConfiguration.localizedName，图标来自 iconTemplateImageData。开启“忽略二次确认”后，从系统来电回拨微信时不再显示“语音通话”确认弹窗，直接继续拨号。开启“通话镜像”后，视频通话对方看到的画面与本地预览一致。\n\n"
     @"【勿扰模式】\n"
     @"开启后自动拒接微信语音/视频来电，可配置自动回复文本。拒接方式中的“用户占线/用户忙”为尽力模式，底层使用系统 CallKit 拒接兜底，不改动微信私有信令。\n\n"
     @"【聊天显示】\n"
@@ -6217,7 +6402,7 @@ static NSString *TweakFixPluginHelpText(void) {
     @"· 本地 API：在 Wi-Fi 下监听本机 IP，外部 POST /send 即可用当前微信号发消息；支持可选密钥校验。\n"
     @"· 本机 IP：默认自动取 Wi-Fi 地址（en0）；若显示不对或关闭 Wi-Fi 后想改地址，可在“本机 IP”一行手动指定。\n"
     @"· 请求体：{\"to\":\"wxid_xxx 或 123@chatroom\",\"type\":\"text/image/video/voice/sticker\",\"content\":\"文字\",\"url\":\"媒体地址\"}。\n"
-    @"  媒体会先下载缓存到 Documents/TweakFixMedia；按后缀分流：.gif 走表情（动图），其余静态图走图片消息；语音走语音消息；视频以 mp4 文件消息发送（可在微信内点开播放）。\n\n"
+    @"  媒体会先下载缓存到 Documents/TweakFixMedia；.gif 强制走微信自定义表情/动图链路，保留动图；其余静态图走图片消息；sticker/emoticon 走自定义表情；语音走语音消息；视频以 mp4 文件消息发送（可在微信内点开播放）。\n\n"
     @"【拦截 URL】\n"
     @"不含 * 时按前缀匹配（请求地址以该 URL 开头）；含 * 时按泛匹配，例如 https://*.tweak.com 或 https://a.baidu.com/api=*。左滑单条规则可禁用/启用/删除，禁用的规则保留但不参与拦截。\n\n"
     @"";
@@ -6259,7 +6444,7 @@ static NSString *TweakFixPluginHelpText(void) {
         }
         nav.preservesSuperviewLayoutMargins = NO;
         nav.layoutMargins = UIEdgeInsetsMake(0, 28, 0, 28);
-        static NSString *const names[8] = { @"界面", @"语音来电", @"聊天显示", @"拦截响应",
+        static NSString *const names[8] = { @"界面显示", @"语音来电", @"聊天显示", @"拦截响应",
                                             @"浏览器", @"文件管理", @"消息转发", @"拦截 URL" };
         static NSString *const subs[8]  = { @"卡包 / 已读 / 底栏", @"强制系统来电", @"拍一拍 / 群待办 / 拦截撤回", @"响应格式与内容",
                                             @"隐藏内置浏览器网址", @"目录浏览与日志", @"Webhook、白名单、/send", @"前缀 / 泛匹配规则" };
@@ -6291,6 +6476,7 @@ static NSString *TweakFixPluginHelpText(void) {
     } else if (sec == TweakFixSectionInterface) {
         cell.accessoryView = nil;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        BOOL glassOn = WCTabBarGlassEnabled();
         if (row == 0) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.textLabel.text = @"旧版卡包";
@@ -6375,38 +6561,6 @@ static NSString *TweakFixPluginHelpText(void) {
         } else if (row == 10) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"原生液态底栏（iOS26）";
-            cell.detailTextLabel.text = @"底栏回归系统液态玻璃（需重启生效）";
-            cell.textLabel.textColor = UIColor.labelColor;
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = LiquidTabBarEnabled();
-            [sw addTarget:self action:@selector(liquidTabBarSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
-        } else if (row == 11) {
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"玻璃效果强度";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld（0=系统默认，越大越模糊）", (long)LiquidGlassIntensity()];
-            cell.textLabel.textColor = UIColor.labelColor;
-            UISlider *sl = [[UISlider alloc] init];
-            sl.maximumValue = 100;
-            sl.minimumValue = 0;
-            sl.value = LiquidGlassIntensity();
-            [sl addTarget:self action:@selector(liquidGlassIntensityChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sl;
-        } else if (row == 12) {
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"滚动收纳胶囊";
-            cell.detailTextLabel.text = @"下滑时底栏收纳成胶囊，上滑恢复";
-            cell.textLabel.textColor = UIColor.labelColor;
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = LiquidScrollHideEnabled();
-            [sw addTarget:self action:@selector(liquidScrollHideSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
-        } else if (row == 13) {
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"顶部去液态";
             cell.detailTextLabel.text = @"去掉顶部按钮的液态玻璃包裹（需重启生效）";
             cell.textLabel.textColor = UIColor.labelColor;
@@ -6414,7 +6568,7 @@ static NSString *TweakFixPluginHelpText(void) {
             sw.on = TopLiquidEnabled();
             [sw addTarget:self action:@selector(topLiquidSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (row == 14) {
+        } else if (row == 11) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"底栏下沉";
@@ -6424,12 +6578,179 @@ static NSString *TweakFixPluginHelpText(void) {
             sw.on = TabBarOffsetEnabled();
             [sw addTarget:self action:@selector(tabBarOffsetSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (row == 15) {
+        } else if (row == 12) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"下沉距离";
             cell.textLabel.textColor = UIColor.labelColor;
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld pt（0~80）", (long)TabBarOffsetValue()];
+        } else if (row == 13) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"启用底栏玻璃";
+            cell.detailTextLabel.text = @"启用 WCTabBarGlass 原生液态底栏";
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = WCTabBarGlassEnabled();
+            [sw addTarget:self action:@selector(wcGlassEnabledSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (row == 14) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"隐藏底栏文字标签";
+            cell.detailTextLabel.text = @"隐藏底部 Tab 的文字";
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = WCTabBarGlassHideLargeText();
+            [sw addTarget:self action:@selector(wcGlassHideLargeTextSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (row == 15) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"胶囊收纳";
+            cell.detailTextLabel.text = @"滚动时收纳底栏为胶囊";
+            cell.textLabel.textColor = glassOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = glassOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = glassOn && WCTabBarGlassCapsuleEnabled();
+            sw.enabled = glassOn;
+            [sw addTarget:self action:@selector(wcGlassCapsuleSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+            cell.alpha = glassOn ? 1.0 : 0.5;
+        } else if (row >= 16 && row <= 18) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            NSInteger parameter = row - 16;
+            UISlider *slider = [[UISlider alloc] init];
+            slider.tag = parameter;
+            [slider addTarget:self action:@selector(wcGlassParameterSliderChanged:) forControlEvents:UIControlEventValueChanged];
+            float value = WCTabBarGlassParameterValue(parameter);
+            if (parameter == 0) {
+                slider.minimumValue = 0;
+                slider.maximumValue = 0.6;
+                cell.textLabel.text = @"换页动画时长";
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f ms", value * 1000];
+            } else {
+                slider.minimumValue = 0;
+                slider.maximumValue = 1;
+                cell.textLabel.text = parameter == 1 ? @"玻璃透明度" : @"模糊程度";
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f%%", value * 100];
+            }
+            slider.value = value;
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            cell.accessoryView = slider;
+        } else if (row == 19) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
+            UISlider *slider = [[UISlider alloc] init];
+            slider.minimumValue = 8;
+            slider.maximumValue = 80;
+            slider.tag = 0;
+            slider.value = WCTabBarGlassCapsuleParameterValue(0);
+            slider.enabled = capsuleOn;
+            [slider addTarget:self action:@selector(wcCapsuleParameterSliderChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.textLabel.text = @"收纳灵敏度";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f pt（越小越灵敏）", slider.value];
+            cell.textLabel.textColor = capsuleOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            cell.accessoryView = slider;
+            cell.alpha = capsuleOn ? 1.0 : 0.5;
+        } else if (row == 20) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
+            UISlider *slider = [[UISlider alloc] init];
+            slider.minimumValue = 0.05;
+            slider.maximumValue = 0.8;
+            slider.tag = 1;
+            slider.value = WCTabBarGlassCapsuleParameterValue(1);
+            slider.enabled = capsuleOn;
+            [slider addTarget:self action:@selector(wcCapsuleParameterSliderChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.textLabel.text = @"过渡动画时长";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f ms", slider.value * 1000];
+            cell.textLabel.textColor = capsuleOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            cell.accessoryView = slider;
+            cell.alpha = capsuleOn ? 1.0 : 0.5;
+        } else if (row == 21) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = WCTabBarGlassCapsuleHapticEnabled();
+            sw.enabled = capsuleOn;
+            [sw addTarget:self action:@selector(wcCapsuleHapticSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.textLabel.text = @"点击 Tab 触感";
+            cell.detailTextLabel.text = @"点击底部 Tab 时触发触感反馈";
+            cell.textLabel.textColor = capsuleOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            cell.accessoryView = sw;
+            cell.alpha = capsuleOn ? 1.0 : 0.5;
+        } else if (row == 22) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled() && WCTabBarGlassCapsuleHapticEnabled();
+            UISlider *slider = [[UISlider alloc] init];
+            slider.minimumValue = 0;
+            slider.maximumValue = 1;
+            slider.tag = 2;
+            slider.value = WCTabBarGlassCapsuleParameterValue(2);
+            slider.enabled = capsuleOn;
+            [slider addTarget:self action:@selector(wcCapsuleParameterSliderChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.textLabel.text = @"触感强度";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f%%", slider.value * 100];
+            cell.textLabel.textColor = capsuleOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            cell.accessoryView = slider;
+            cell.alpha = capsuleOn ? 1.0 : 0.5;
+        } else if (row == 23) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
+            UISlider *slider = [[UISlider alloc] init];
+            slider.minimumValue = 0;
+            slider.maximumValue = 30;
+            slider.tag = 3;
+            slider.value = WCTabBarGlassCapsuleParameterValue(3);
+            slider.enabled = capsuleOn;
+            [slider addTarget:self action:@selector(wcCapsuleParameterSliderChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.textLabel.text = @"自动收纳";
+            cell.detailTextLabel.text = slider.value <= 0 ? @"关闭" : [NSString stringWithFormat:@"%.0f 秒", slider.value];
+            cell.textLabel.textColor = capsuleOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            cell.accessoryView = slider;
+            cell.alpha = capsuleOn ? 1.0 : 0.5;
+        } else if (row == 24) {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.textLabel.text = @"恢复默认参数";
+            cell.detailTextLabel.text = @"恢复底栏玻璃与胶囊默认参数";
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            cell.accessoryView = nil;
+        } else if (row == 25) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"消息自动已读";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"每隔 %ld 分钟自动标记所有会话已读", (long)AutoReadMessagesMinutes()];
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = AutoReadMessagesEnabled();
+            [sw addTarget:self action:@selector(autoReadMessagesSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (row == 26) {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.textLabel.text = @"自动已读范围";
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld 分钟", (long)AutoReadMessagesMinutes()];
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            cell.accessoryView = nil;
         }
     } else if (sec == TweakFixSectionCallKit) {
         cell.textLabel.textColor = UIColor.labelColor;
@@ -6478,18 +6799,27 @@ static NSString *TweakFixPluginHelpText(void) {
         } else if (row == 5) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"通话镜像";
+            cell.detailTextLabel.text = @"对方看到的画面与本地预览一致";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = VideoCallMirrorEnabled();
+            [sw addTarget:self action:@selector(videoCallMirrorSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (row == 6) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"勿扰模式";
             cell.detailTextLabel.text = @"开启后自动拒接语音/视频来电";
             UISwitch *sw = [[UISwitch alloc] init];
             sw.on = CallDNDEnabled();
             [sw addTarget:self action:@selector(callDNDSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (row == 6) {
+        } else if (row == 7) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"自动拒接方式";
             cell.detailTextLabel.text = CallDNDRejectModeLabel();
-        } else if (row == 7) {
+        } else if (row == 8) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"自动回复内容";
@@ -6732,19 +7062,28 @@ static NSString *TweakFixPluginHelpText(void) {
         [self editMainReadSpeed];
         return;
     }
-    if (sec == TweakFixSectionInterface && row == 15) {
+    if (sec == TweakFixSectionInterface && row == 12) {
         [self editTabBarOffset];
+        return;
+    }
+    if (sec == TweakFixSectionInterface && row == 24) {
+        WCTabBarGlassResetParameters();
+        [self.tableView reloadData];
+        return;
+    }
+    if (sec == TweakFixSectionInterface && row == 26) {
+        [self editAutoReadMessagesMinutes];
         return;
     }
     if (sec == TweakFixSectionCallKit && row == 2) {
         [self editCallKitCustomName];
         return;
     }
-    if (sec == TweakFixSectionCallKit && row == 6) {
+    if (sec == TweakFixSectionCallKit && row == 7) {
         [self chooseCallDNDRejectMode];
         return;
     }
-    if (sec == TweakFixSectionCallKit && row == 7) {
+    if (sec == TweakFixSectionCallKit && row == 8) {
         [self editCallDNDAutoReply];
         return;
     }
@@ -6989,6 +7328,11 @@ static NSString *TweakFixPluginHelpText(void) {
     TweakFixLog(@"[TweakFix] 主页消息一键已读：%@", sender.on ? @"开启" : @"关闭");
 }
 
+- (void)autoReadMessagesSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kAutoReadMessagesKey];
+    TweakFixLog(@"[TweakFix] 消息自动已读：%@", sender.on ? @"开启" : @"关闭");
+}
+
 - (void)editMarkBrandReadTipText {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自定义提示文本"
                                                                    message:@"一键已读完成后弹出的提示内容（留空恢复默认）"
@@ -7037,21 +7381,28 @@ static NSString *TweakFixPluginHelpText(void) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)liquidTabBarSwitchChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kLiquidTabBarKey];
-    TweakFixLog(@"[TweakFix] 原生液态底栏（iOS26）：%@", sender.on ? @"开启" : @"关闭");
-}
-
-- (void)liquidScrollHideSwitchChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kLiquidScrollHideKey];
-    TweakFixLog(@"[TweakFix] 滚动收纳胶囊：%@", sender.on ? @"开启" : @"关闭");
-}
-
-- (void)liquidGlassIntensityChanged:(UISlider *)sender {
-    NSInteger v = (NSInteger)lround(sender.value);
-    [[NSUserDefaults standardUserDefaults] setInteger:v forKey:kLiquidGlassIntensityKey];
-    TweakFixLog(@"[TweakFix] 玻璃效果强度：%ld", (long)v);
-    [self.tableView reloadData];
+- (void)editAutoReadMessagesMinutes {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自动已读范围"
+                                                                  message:@"单位分钟，范围 1~1440，默认 5"
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.text = [NSString stringWithFormat:@"%ld", (long)AutoReadMessagesMinutes()];
+        textField.placeholder = @"默认 5";
+        textField.keyboardType = UIKeyboardTypeNumberPad;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSInteger v = [alert.textFields.firstObject.text integerValue];
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        if (v >= 1 && v <= 1440) {
+            [defaults setInteger:v forKey:kAutoReadMessagesMinutesKey];
+        } else {
+            [defaults removeObjectForKey:kAutoReadMessagesMinutesKey];
+        }
+        TweakFixLog(@"[TweakFix] 自动已读范围：%ld 分钟", (long)AutoReadMessagesMinutes());
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)topLiquidSwitchChanged:(UISwitch *)sender {
@@ -7062,6 +7413,80 @@ static NSString *TweakFixPluginHelpText(void) {
 - (void)tabBarOffsetSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kTabBarOffsetKey];
     TweakFixLog(@"[TweakFix] 底栏下沉：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)wcGlassEnabledSwitchChanged:(UISwitch *)sender {
+    if (!sender.on) WCTabBarGlassSetCapsuleEnabled(NO);
+    WCTabBarGlassSetEnabled(sender.on);
+    TweakFixLog(@"[TweakFix] 底栏玻璃：%@", sender.on ? @"开启" : @"关闭");
+    [self.tableView reloadData];
+}
+
+- (void)wcGlassCapsuleSwitchChanged:(UISwitch *)sender {
+    if (!WCTabBarGlassEnabled()) {
+        sender.on = NO;
+        return;
+    }
+    WCTabBarGlassSetCapsuleEnabled(sender.on);
+    TweakFixLog(@"[TweakFix] 胶囊收纳：%@", sender.on ? @"开启" : @"关闭");
+    [self.tableView reloadData];
+}
+
+- (void)wcCapsuleHapticSwitchChanged:(UISwitch *)sender {
+    WCTabBarGlassSetCapsuleHapticEnabled(sender.on);
+    TweakFixLog(@"[TweakFix] 点击 Tab 触感：%@", sender.on ? @"开启" : @"关闭");
+    [self.tableView reloadData];
+}
+
+- (void)wcCapsuleParameterSliderChanged:(UISlider *)sender {
+    NSArray *rows = @[@19, @20, @22, @23];
+    NSArray *params = @[@0, @1, @2, @3];
+    NSInteger idx = sender.tag;
+    if (idx < 0 || idx >= 4) return;
+    NSInteger logicalRow = [rows[idx] integerValue];
+    NSInteger parameter = [params[idx] integerValue];
+
+    WCTabBarGlassSetCapsuleParameterValue(parameter, sender.value);
+
+    NSString *detail = nil;
+    if (parameter == 0) {
+        detail = [NSString stringWithFormat:@"%.0f pt（越小越灵敏）", sender.value];
+    } else if (parameter == 1) {
+        detail = [NSString stringWithFormat:@"%.0f ms", sender.value * 1000];
+    } else if (parameter == 2) {
+        detail = [NSString stringWithFormat:@"%.0f%%", sender.value * 100];
+    } else {
+        detail = sender.value <= 0 ? @"关闭" : [NSString stringWithFormat:@"%.0f 秒", sender.value];
+    }
+
+    NSIndexPath *path = [self ab_visibleIndexPathForLogicalRow:logicalRow];
+    UITableViewCell *cell = path ? [self.tableView cellForRowAtIndexPath:path] : nil;
+    if (cell) {
+        cell.detailTextLabel.text = detail;
+    } else {
+        [self.tableView reloadData];
+    }
+}
+
+- (void)wcGlassHideLargeTextSwitchChanged:(UISwitch *)sender {
+    WCTabBarGlassSetHideLargeText(sender.on);
+    TweakFixLog(@"[TweakFix] 隐藏底栏文字标签：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)wcGlassParameterSliderChanged:(UISlider *)sender {
+    NSInteger parameter = sender.tag;
+    WCTabBarGlassSetParameterValue(parameter, sender.value);
+    NSIndexPath *path = [self ab_visibleIndexPathForLogicalRow:16 + parameter];
+    UITableViewCell *cell = path ? [self.tableView cellForRowAtIndexPath:path] : nil;
+    if (cell) {
+        if (parameter == 0) {
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f ms", sender.value * 1000];
+        } else {
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f%%", sender.value * 100];
+        }
+    } else {
+        [self.tableView reloadData];
+    }
 }
 
 - (void)editTabBarOffset {
@@ -7093,6 +7518,11 @@ static NSString *TweakFixPluginHelpText(void) {
 - (void)ignoreCallKitReconfirmSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kIgnoreCallKitReconfirmKey];
     TweakFixLog(@"[TweakFix] 忽略二次确认：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)videoCallMirrorSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kVideoCallMirrorKey];
+    TweakFixLog(@"[TweakFix] 通话镜像：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)callDNDSwitchChanged:(UISwitch *)sender {
@@ -7262,16 +7692,14 @@ static NSString *TweakFixPluginHelpText(void) {
 - (void)keepAliveSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kKeepAliveKey];
     TweakFixLog(@"[KeepAlive] 微信后台常驻：%@", sender.on ? @"开启" : @"关闭");
+    extern void TweakFixKeepAliveTick(void);
+    extern void TweakFixKeepAliveAudioStart(void);
+    extern void TweakFixKeepAliveDisable(void);
     if (sender.on) {
-        extern void TweakFixKeepAliveTick(void);
-        extern void TweakFixKeepAliveAudioStart(void);
-        extern void TweakFixKeepAliveAudioStop(void);
-        if (sender.on) {
-            TweakFixKeepAliveTick();
-            TweakFixKeepAliveAudioStart();
-        } else {
-            TweakFixKeepAliveAudioStop();
-        }
+        TweakFixKeepAliveTick();
+        TweakFixKeepAliveAudioStart();
+    } else {
+        TweakFixKeepAliveDisable();
     }
 }
 
@@ -7768,7 +8196,13 @@ static void TweakFixBrandSessionViewDidAppear(id self, SEL _cmd, BOOL animated) 
 // 一键已读核心：清空所有主会话未读
 // 前向声明：遍历消息行未读气泡并爆炸（定义在本文件后方）
 static void TweakFixBreakRowBubblesInView(UIView *view, UIWindow *win);
+static void TweakFixMarkMainUnreadDoWithOptions(id vc, BOOL quiet);
+
 static void TweakFixMarkMainUnreadDo(id vc) {
+    TweakFixMarkMainUnreadDoWithOptions(vc, NO);
+}
+
+static void TweakFixMarkMainUnreadDoWithOptions(id vc, BOOL quiet) {
     @try {
         Class centerClass = NSClassFromString(@"MMServiceCenter");
         if (!centerClass) {
@@ -7810,7 +8244,7 @@ static void TweakFixMarkMainUnreadDo(id vc) {
         // 同步：先让消息行上各会话的红色未读气泡爆炸消失（赶在刷新移除前）
         // 从整个 window 扫描所有表格，覆盖消息列表（可能位于子控制器视图树中）
         UIWindow *win = [(id)vc view].window ?: [UIApplication sharedApplication].windows.firstObject;
-        if (win) {
+        if (!quiet && win) {
             TweakFixBreakRowBubblesInView(win, win);
         }
         if ([mgr respondsToSelector:@selector(recountUnReadCountAndFireExtension)]) {
@@ -7828,7 +8262,7 @@ static void TweakFixMarkMainUnreadDo(id vc) {
         } @catch (NSException *e) {}
         TweakFixLog(@"[TweakFix] 主页一键已读：处理 %ld 个会话", (long)total);
         // 完成轻微震动（受“已读完成提示”开关控制）
-        if (MarkBrandReadTipEnabled()) {
+        if (!quiet && MarkBrandReadTipEnabled()) {
             TweakFixDoVibrate();
         }
     } @catch (NSException *e) {
@@ -8061,6 +8495,22 @@ static void TweakFixInstallMainTabPan(id vc) {
 static void (*orig_NewMainFrameViewDidAppear)(id, SEL, BOOL);
 static void TweakFixNewMainFrameViewDidAppear(id self, SEL _cmd, BOOL animated) {
     orig_NewMainFrameViewDidAppear(self, _cmd, animated);
+
+    @try {
+        if (AutoReadMessagesEnabled()) {
+            NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+            NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:kAutoReadMessagesLastKey];
+            NSTimeInterval interval = AutoReadMessagesMinutes() * 60.0;
+            if (last <= 0 || now - last >= interval) {
+                [[NSUserDefaults standardUserDefaults] setDouble:now forKey:kAutoReadMessagesLastKey];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    TweakFixMarkMainUnreadDoWithOptions(self, YES);
+                });
+            }
+        }
+    } @catch (NSException *e) {
+        TweakFixLog(@"[TweakFix] 消息自动已读失败：%@", e.reason);
+    }
 
     if (!MainReadEnabled()) return;
     @try {
@@ -10199,721 +10649,9 @@ static void TweakFixInstallRevokeHooks(void) {
 
 
 // ============================================================
-#import <UIKit/UIKit.h>
-#import <objc/runtime.h>
-#import <objc/message.h>
-#import <os/lock.h>
-#import <QuartzCore/QuartzCore.h>
-
-// ---------- 日志 ----------
-// WCLGLog 始终输出（只用在「出问题了」的地方）；WCLGDebug 要把 WCLG_DEBUG 改成 1 才输出。
-// 同时写一份到微信沙盒的 Documents/wctabbar.log，方便用 Filza 直接取。
-// 文件写入 dispatch 到主队列 —— %ctor 在 dylib 加载阶段跑，那里做文件 I/O 会让宿主闪退。
-#define WCLG_DEBUG 0
-
-static void WCLGLogImpl(NSString *fmt, ...) {
-	va_list ap; va_start(ap, fmt);
-	NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
-	va_end(ap);
-
-	NSLog(@"[wctabbar] %@", msg);
-
-	dispatch_async(dispatch_get_main_queue(), ^{
-		static NSString *path;
-		static dispatch_once_t once;
-		dispatch_once(&once, ^{
-			path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/wctabbar.log"];
-		});
-		NSString *line = [msg stringByAppendingString:@"\n"];
-		NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-		if (!fh) {
-			[line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-		} else {
-			[fh seekToEndOfFile];
-			[fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-			[fh closeFile];
-		}
-	});
-}
-#define WCLGLog(fmt, ...) WCLGLogImpl(fmt, ##__VA_ARGS__)
-
-#if WCLG_DEBUG
-#define WCLGDebug(fmt, ...) WCLGLog(fmt, ##__VA_ARGS__)
-#else
-#define WCLGDebug(...) do {} while (0)
-#endif
-
-// ---------- 微信真实类 / 系统私有类 ----------
-// 如实声明继承关系，编译器才知道它们是系统类的子类
-@interface MMTabBar : UITabBar
-@end
-
-@interface MMTabBarController : UITabBarController
-- (void)relayoutButtons:(BOOL)animated;
-// iOS 26 的 UITabBarController 属性。本工程 SDK 是 16.5，没有这个枚举，
-// 所以这里用 NSInteger 占位，值在下面用宏定义。
-- (void)setTabBarMinimizeBehavior:(NSInteger)behavior;
-@end
-
-// Swift 类 UIKit.ScrollEdgeEffectView 在 ObjC 里没有合法标识符，
-// 这里只是给 Logos 一个占位名，真正的 Class 在 %ctor 里通过 %init 注入。
-@interface ScrollEdgeEffectView : UIView
-@end
-
-// 同理：Swift 类 UIKit._UITabBarItemPlatterView，占位名给 Logos 用，
-// 真正的 Class 在 %ctor 里通过 %init 注入。
-@interface UITabBarItemPlatterView : UIView
-@end
-
-// ---------- 常量 / 开关 ----------
-static NSString *const kWCLGEnabledKey = @"wclg_native_tabbar_enabled";
-static NSString *const kWCLGDesignKey  = @"UIDesignRequiresCompatibility";
-
-// 全局液态总开关：优先读插件的「原生液态底栏」设置项；未设置时读底层 wclg key（默认开）
-static BOOL WCLGEnabled(void) {
-	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-	if ([d objectForKey:kLiquidTabBarKey] != nil) return [d boolForKey:kLiquidTabBarKey];
-	return ([d objectForKey:kWCLGEnabledKey] == nil) ? YES : [d boolForKey:kWCLGEnabledKey];
-}
-
-static BOOL WCLGShouldPatchDesign(void) {
-	if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 26) return NO;
-	return WCLGEnabled();
-}
-
-// 滚动收纳开关：插件「滚动收纳胶囊」设置项（默认开）。开=OnScrollDown(2)，关=Never(1)
-static NSInteger WCLGMinimizeBehaviorValue(void) {
-	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-	BOOL scrollHide = YES;
-	if ([d objectForKey:kLiquidScrollHideKey] != nil) scrollHide = [d boolForKey:kLiquidScrollHideKey];
-	return scrollHide ? 2 /* OnScrollDown */ : 1 /* Never */;
-}
-
-// ============================================================
-//  视图分类（带缓存）
-//
-//  layoutSubviews 会被反复触发，每次对每个 subview 做字符串匹配太浪费。
-//  类名到类型的映射是固定的，按 Class 缓存一次即可。
-//  只在主线程使用（UIKit 布局本来就在主线程）。
-//
-//    Platter   —— 系统的浮动胶囊，不能动
-//    Item      —— 微信的 MMTabBarItemView，要对齐
-//    Protected —— 系统的按钮/容器/透镜等，绝不能摘
-//    Removable —— 候选的「微信背景容器」：纯 UIView、UIVisualEffectView、
-//                 或主 bundle 里的自家类。系统私有的 _UI* 类一律不在此列。
-//    Other     —— 不认识的，不碰
-// ============================================================
-typedef NS_ENUM(NSUInteger, WCLGViewKind) {
-	WCLGViewKindOther = 0,
-	WCLGViewKindPlatter,
-	WCLGViewKindItem,
-	WCLGViewKindProtected,
-	WCLGViewKindRemovable,
-};
-
-static WCLGViewKind WCLGClassifyClass(Class cls) {
-	static NSMapTable<Class, NSNumber *> *cache;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		cache = [NSMapTable strongToStrongObjectsMapTable];
-	});
-
-	NSNumber *hit = [cache objectForKey:cls];
-	if (hit) return (WCLGViewKind)hit.unsignedIntegerValue;
-
-	NSString *name = NSStringFromClass(cls);
-	WCLGViewKind kind;
-	if ([name containsString:@"MMTabBarItemView"]) {
-		kind = WCLGViewKindItem;
-	} else if ([name containsString:@"Platter"]) {
-		kind = WCLGViewKindPlatter;
-	} else if ([name containsString:@"LiquidLens"] ||
-			   [name containsString:@"TabBarButton"] ||
-			   [name containsString:@"ItemView"] ||
-			   [name containsString:@"Container"] ||
-			   [name containsString:@"_UITabButton"]) {
-		kind = WCLGViewKindProtected;
-	} else if (cls == [UIView class] ||
-			   cls == [UIVisualEffectView class] ||
-			   [NSBundle bundleForClass:cls] == [NSBundle mainBundle]) {
-		kind = WCLGViewKindRemovable;
-	} else {
-		kind = WCLGViewKindOther;
-	}
-
-	[cache setObject:@(kind) forKey:cls];
-	WCLGDebug(@"classify %@ -> %lu", name, (unsigned long)kind);
-	return kind;
-}
-
-static inline WCLGViewKind WCLGKindOfView(UIView *v) {
-	return WCLGClassifyClass([v class]);
-}
-
-// ============================================================
-//  擦掉微信画在底栏上的东西
-//
-//    · WCLGResetBarChrome        —— 底栏自身的底色，窗口/外观变化时做
-//    · WCLGRemoveChromeContainer —— 微信塞的全尺寸背景容器，摘掉
-//
-//  容器检查必须放在 layoutSubviews 里：微信是「先 addSubview、再由自己的
-//  layout 设尺寸」，didAddSubview: 那一刻子视图的 frame 还是 0，
-//  满尺寸判定必然过不了。
-// ============================================================
-static void WCLGResetBarChrome(UITabBar *bar) {
-	if (!bar || ![bar isKindOfClass:[UITabBar class]]) return;
-
-	// 已经是干净状态就别写 —— 多余的写入会让 UIKit 标记重新布局
-	BOOL colorDirty =
-		(bar.backgroundColor && CGColorGetAlpha(bar.backgroundColor.CGColor) > 0.01) ||
-		(bar.layer.backgroundColor && CGColorGetAlpha(bar.layer.backgroundColor) > 0.01);
-	if (bar.translucent && !bar.opaque && !colorDirty) return;
-
-	[CATransaction begin];
-	[CATransaction setDisableActions:YES];
-	bar.translucent = YES;
-	bar.opaque = NO;
-	bar.backgroundColor = [UIColor clearColor];
-	bar.layer.backgroundColor = [UIColor clearColor].CGColor;
-	[CATransaction commit];
-}
-
-// 判断 sub 是不是微信的背景容器；是就摘掉并返回 YES
-static BOOL WCLGRemoveChromeContainer(UITabBar *bar, UIView *sub) {
-	if (!bar || !sub) return NO;
-	if (WCLGKindOfView(sub) != WCLGViewKindRemovable) return NO;
-
-	// 跟底栏一样大的容器 = 微信的底。frame 也必须是满的 ——
-	// bounds 满尺寸但 frame 为 0×0 的是 portal 源视图（挂在屏幕外给
-	// _UIPortalView 采样用），摘了会毁掉玻璃折射。
-	CGFloat bw = CGRectGetWidth(bar.bounds), bh = CGRectGetHeight(bar.bounds);
-	BOOL fullSize = CGRectGetWidth(sub.bounds) >= bw - 1.0 &&
-					CGRectGetHeight(sub.bounds) >= bh - 1.0 &&
-					CGRectGetWidth(sub.frame) > 1.0 &&
-					CGRectGetHeight(sub.frame) > 1.0;
-	if (!fullSize) return NO;
-
-	WCLGDebug(@"remove chrome container %@", NSStringFromClass([sub class]));
-
-	// 从视图树里摘掉，而不是 hidden=YES —— 藏的话微信还能改回可见，
-	// 摘掉就一劳永逸。整个子树一起走，所以不必再逐个清它子视图的底色。
-	[sub removeFromSuperview];
-	return YES;
-}
-
-// 扫一遍底栏的直接子视图，摘掉微信的背景容器。
-// 摘掉后微信不重加的话，后续扫描就是遍历 ~7 个 subview，开销可忽略。
-static BOOL WCLGStripChromeContainers(UITabBar *bar) {
-	if (!bar) return NO;
-	BOOL removed = NO;
-	// 遍历中会 removeFromSuperview 改变数组，必须先 copy
-	for (UIView *sub in [bar.subviews copy]) {
-		if (WCLGRemoveChromeContainer(bar, sub)) removed = YES;
-	}
-	return removed;
-}
-
-// ============================================================
-//  收起状态的恢复轮询
-//
-//  为什么需要：展开只改胶囊、不改底栏自身的 bounds，所以
-//  MMTabBar.layoutSubviews 不会触发；胶囊自己的 layoutSubviews 在展开时
-//  也可能不触发、或触发时读到的还是动画中的中间值。结果就是「收起能进去、
-//  展开回不来」—— 图标一直 hidden、三条杠停在收起时的位置。
-//
-//  做法：收起期间用 CADisplayLink 轮询，一旦判定已展开就自动停掉，
-//  平时（展开态）没有任何开销。
-// ============================================================
-static void WCLGAlignTabBarItems(UITabBar *bar);
-
-@interface WCLGRecoveryPoller : NSObject
-+ (instancetype)shared;
-- (void)setActive:(BOOL)on bar:(UITabBar *)bar;
-@end
-
-@implementation WCLGRecoveryPoller {
-	CADisplayLink *_link;
-	__weak UITabBar *_bar;
-}
-
-+ (instancetype)shared {
-	static WCLGRecoveryPoller *s;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{ s = [WCLGRecoveryPoller new]; });
-	return s;
-}
-
-- (void)setActive:(BOOL)on bar:(UITabBar *)bar {
-	if (!on) {
-		[_link invalidate];
-		_link = nil;
-		return;
-	}
-	_bar = bar;
-	if (_link) return;
-	_link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
-	_link.preferredFramesPerSecond = 30;
-	[_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-}
-
-- (void)tick:(CADisplayLink *)link {
-	UITabBar *bar = _bar;
-	if (!bar || !bar.window) {
-		[self setActive:NO bar:nil];
-		return;
-	}
-	WCLGAlignTabBarItems(bar);
-}
-
-@end
-
-
-// ============================================================
-//  对齐图标
-//
-//  系统的浮动胶囊是内缩的（如 {21,7},{378,62}），而微信的 MMTabBarItemView
-//  是按全宽均分的（0/105/210/315）。这里拿 platter 的 frame 当基准，
-//  把 item 视图重新摆到胶囊的网格上，并让内容垂直居中到胶囊。
-// ============================================================
-// 玻璃效果强度：把底栏系统玻璃（UIVisualEffectView / _UIVisualEffectBackdropView）
-// 的模糊半径调到用户设定值。intensity==0 时不干预，保持系统默认。已应用过同值就跳过。
-static void WCLGApplyGlassIntensity(UITabBar *bar) {
-	if (!bar) return;
-	NSInteger intensity = LiquidGlassIntensity();
-	if (intensity <= 0) return;
-	static NSInteger sApplied = -1;
-	if (sApplied == intensity) return;
-	CGFloat radius = intensity * 0.4f;
-
-	for (UIView *sub in bar.subviews) {
-		// 1) UIVisualEffectView + UIBlurEffect：替换成指定半径（运行时 selector，避免 SDK 缺失声明）
-		if ([sub isKindOfClass:[UIVisualEffectView class]]) {
-			UIVisualEffectView *vev = (UIVisualEffectView *)sub;
-			if ([vev.effect isKindOfClass:[UIBlurEffect class]]) {
-				SEL bs = NSSelectorFromString(@"effectWithBlurRadius:");
-				if ([UIBlurEffect respondsToSelector:bs]) {
-					id newEffect = ((id (*)(id, SEL, CGFloat))objc_msgSend)((id)[UIBlurEffect class], bs, radius);
-					if (newEffect) {
-						vev.effect = newEffect;
-						sApplied = intensity;
-						return;
-					}
-				}
-			}
-		}
-		// 2) _UIVisualEffectBackdropView：走私有 setBlurRadius:/_setBlurRadius:
-		NSString *nm = NSStringFromClass([sub class]);
-		if ([nm containsString:@"Backdrop"]) {
-			if ([sub respondsToSelector:@selector(setBlurRadius:)]) {
-				((void(*)(id, SEL, CGFloat))objc_msgSend)(sub, @selector(setBlurRadius:), radius);
-				sApplied = intensity;
-				return;
-			}
-			SEL bs = NSSelectorFromString(@"_setBlurRadius:");
-			if ([sub respondsToSelector:bs]) {
-				((void(*)(id, SEL, CGFloat))objc_msgSend)(sub, bs, radius);
-				sApplied = intensity;
-				return;
-			}
-		}
-	}
-}
-
-// 微信底栏四个 tab 本身没设图标（只有文字），液态胶囊里是空的。
-// 这里按顺序给 UITabBarItem 注入自绘图标（SF Symbols，随系统液态玻璃 tint），只注入一次。
-static NSArray<NSString *> *kWCLGIconNames(void) {
-    return @[@"message.fill", @"person.2.fill", @"safari.fill", @"person.fill"]; // 微信 / 通讯录 / 发现 / 我
-}
-static void WCLGInstallIcons(UITabBar *bar) {
-    if (!bar) return;
-    NSArray *items = bar.items;
-    if (items.count == 0) return;
-    static BOOL sInstalled = NO;
-    if (sInstalled) return;
-    NSArray<NSString *> *names = kWCLGIconNames();
-    for (NSUInteger i = 0; i < items.count; i++) {
-        if (i >= names.count) break;
-        UITabBarItem *item = items[i];
-        if (item.image) continue; // 已有图标就不覆盖
-        UIImage *img = [UIImage systemImageNamed:names[i]];
-        if (img) {
-            item.image = img;
-            item.selectedImage = img;
-        }
-    }
-    sInstalled = YES;
-}
-
-static void WCLGAlignTabBarItems(UITabBar *bar) {
-	if (!bar) return;
-
-	// 玻璃效果强度：0=不干预（系统默认），>0 设到系统玻璃 backdrop 上
-	WCLGApplyGlassIntensity(bar);
-
-	// 底栏没图标的 tab 注入自绘图标（微信/通讯录/发现/我）
-	WCLGInstallIcons(bar);
-
-	// 一次遍历同时找胶囊和微信的 item 视图
-	UIView *platter = nil;
-	NSMutableArray<UIView *> *items = [NSMutableArray array];
-	for (UIView *sub in bar.subviews) {
-		switch (WCLGKindOfView(sub)) {
-			case WCLGViewKindPlatter:
-				if (!platter) platter = sub;
-				break;
-			case WCLGViewKindItem:
-				[items addObject:sub];
-				break;
-			default:
-				break;
-		}
-	}
-	if (!platter || items.count == 0) return;
-
-	// 胶囊还没布局（frame 为空）就别动，否则所有 item 会塌到 x=0
-	CGRect pf = platter.frame;
-	if (CGRectIsEmpty(pf) || CGRectIsNull(pf)) return;
-
-	// 按 x 排序，保证顺序和 tab 一致
-	[items sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-		if (a.frame.origin.x < b.frame.origin.x) return NSOrderedAscending;
-		if (a.frame.origin.x > b.frame.origin.x) return NSOrderedDescending;
-		return NSOrderedSame;
-	}];
-
-	NSUInteger count = items.count;
-
-	// ---- 收纳状态 ----
-	// 底栏收起时胶囊会缩成一个小圆。这时按胶囊网格摆 4 个 item 会全部叠在一起，
-	// 而系统自己的 _UITabButton 又没有图标（微信没给 MMtabbarItem 设 image），
-	// 所以收起时把 4 个 item 全藏掉，换成一个居中的「三条杠」图标。
-	// 只看宽度：收起时胶囊缩成一个小圆，宽度必然明显变小。
-	// 高度不能用来判断 —— 展开态 62/90≈0.69 只比 0.6 高一点，
-	// 底栏一变高（换机型/横屏/微信改版）就会把展开误判成收起。
-	CGFloat bw = CGRectGetWidth(bar.bounds);
-	CGFloat bh = CGRectGetHeight(bar.bounds);
-	// 收纳判定用「宽高双条件」：展开态胶囊宽≈0.9倍、高≈0.69倍底栏，都不会同时 < 0.6；
-	// 收起小圆宽和高都明显小于底栏。双条件避免单看宽度在部分机型/横屏下误判。
-	BOOL minimized = (bw > 1.0 && CGRectGetWidth(pf) < bw * 0.6 && CGRectGetHeight(pf) < bh * 0.6);
-
-	// 常驻轮询：收纳期间靠它跟动画，展开后靠它把图标恢复回来（原版只在收纳时激活，
-	// 展开后 tick 一旦判展开就停，若停止前那次没执行到恢复逻辑，图标会一直 hidden）。
-	// align 内部对「位置/可见性没变」都不写，常驻开销可忽略。
-	[[WCLGRecoveryPoller shared] setActive:YES bar:bar];
-
-	// 只在状态翻转时打日志，方便定位「展开后不恢复」的问题
-	static BOOL sLoggedMin = NO;
-	static BOOL sLoggedFirst = NO;
-	if (!sLoggedFirst) {
-		sLoggedFirst = YES;
-		WCLGLog(@"align first call: bar=%@ platter=%@", NSStringFromCGRect(bar.bounds), NSStringFromCGRect(pf));
-	}
-	if (minimized != sLoggedMin) {
-		sLoggedMin = minimized;
-		WCLGLog(@"minimize=%d bar=%@ platter=%@", minimized, NSStringFromCGRect(bar.bounds), NSStringFromCGRect(pf));
-	}
-
-	[CATransaction begin];
-	[CATransaction setDisableActions:YES];
-
-	if (minimized) {
-		// 收纳态：不要三条杠。只显示当前选中 tab 的 item（自绘图标 + 名称），其余隐藏，
-		// 并把选中的摆到胶囊中心。
-		UITabBarItem *selected = bar.selectedItem;
-		UIView *selectedView = nil;
-		for (UIView *iv in items) {
-			BOOL isSel = NO;
-			if ([(id)iv respondsToSelector:@selector(tabBarItem)]) {
-				isSel = ([(id)iv tabBarItem] == selected);
-			}
-			if (iv.hidden == isSel) iv.hidden = !isSel; // 选中显示、其余隐藏
-			if (isSel) selectedView = iv;
-		}
-		if (selectedView) {
-			CGPoint c = CGPointMake(CGRectGetMidX(pf), CGRectGetMidY(pf));
-			if (fabs(selectedView.center.x - c.x) > 0.5 || fabs(selectedView.center.y - c.y) > 0.5) {
-				selectedView.center = c;
-			}
-		}
-	} else {
-		// 展开态：全部显示 + 摆到胶囊网格
-		for (UIView *iv in items) {
-			if (iv.hidden) iv.hidden = NO;
-		}
-		for (NSUInteger i = 0; i < count; i++) {
-			UIView *iv = items[i];
-			CGPoint c = iv.center;
-
-			// 摆到胶囊的网格上
-			c.x = pf.origin.x + pf.size.width * ((CGFloat)i + 0.5) / (CGFloat)count;
-
-			// 垂直：让 item 内容的中心落在胶囊中心
-			CGRect content = CGRectNull;
-			for (UIView *g in iv.subviews) {
-				if (g.hidden) continue;
-				content = CGRectUnion(content, g.frame);
-			}
-			if (!CGRectIsNull(content)) {
-				CGFloat contentMidYInBar = iv.frame.origin.y + CGRectGetMidY(content);
-				c.y += CGRectGetMidY(pf) - contentMidYInBar;
-			}
-
-			// 位置已经对了就别写 —— 无条件写 frame 会让 UIKit 标记重新布局，
-			// 反过来又触发 layoutSubviews，白白多跑一轮
-			if (fabs(iv.center.x - c.x) < 0.5 && fabs(iv.center.y - c.y) < 0.5) continue;
-			iv.center = c;
-		}
-	}
-	[CATransaction commit];
-}
-
-// ============================================================
-//  胶囊布局钩子
-//
-//  底栏收纳/展开是系统动画，动画结束后 MMTabBar 的 layoutSubviews 不一定
-//  再触发，最后一帧的对齐就漏掉了（展开后图标挤在一边、收起后没恢复）。
-//  直接钩胶囊自己的 layoutSubviews：它一动就对一次，跟着动画走。
-// ============================================================
-%group WCLGPlatter
-
-%hook UITabBarItemPlatterView
-
-- (void)layoutSubviews {
-	%orig;
-	UIView *sv = ((UIView *)self).superview;
-	static BOOL sLogged = NO;
-	if (!sLogged) {
-		sLogged = YES;
-		WCLGLog(@"platter layout fired, superview=%@", NSStringFromClass([sv class]));
-	}
-	if ([sv isKindOfClass:[UITabBar class]]) {
-		WCLGAlignTabBarItems((UITabBar *)sv);
-	}
-}
-
-%end
-
-%end // WCLGPlatter
-
-// 摘容器 + 重置底色 + 对齐，layoutSubviews 和 relayoutButtons: 共用
-static void WCLGApplyFixes(UITabBar *bar) {
-	if (!bar) return;
-	if (WCLGStripChromeContainers(bar)) {
-		WCLGResetBarChrome(bar);
-	}
-	WCLGAlignTabBarItems(bar);
-}
-
-// ============================================================
-//  底栏随滚动收纳 / 展开
-//
-//  iOS 26 的系统能力：UITabBarController.tabBarMinimizeBehavior
-//    Automatic = 0, Never = 1, OnScrollDown = 2, OnScrollUp = 3
-//
-//  注意它是**按滚动方向**触发的：OnScrollDown = 下滑收起、往回上滑展开；
-//  系统没有「停止滚动就展开」这个档位。
-//
-//  本工程 SDK 是 16.5，没有这个枚举，所以全程运行时 + 版本把关
-//  （%ctor 已经保证系统 >= iOS 26）。
-// ============================================================
-#define WCLG_MINIMIZE_ON_SCROLL_DOWN 2
-
-static void WCLGSetMinimizeBehavior(id vc) {
-	if (!vc) return;
-	SEL sel = NSSelectorFromString(@"setTabBarMinimizeBehavior:");
-	if (![vc respondsToSelector:sel]) return;
-	((void (*)(id, SEL, NSInteger))objc_msgSend)(vc, sel, WCLGMinimizeBehaviorValue());
-	WCLGDebug(@"minimize behavior set on %@", NSStringFromClass([vc class]));
-}
-
-// ============================================================
-//  关键：让 UIKit 认为微信没申请旧版设计
-//
-//  微信 Info.plist 里有 UIDesignRequiresCompatibility = true，这是它底栏是
-//  「全宽不透明」而不是 iOS 26 浮动玻璃的根本原因（它用 iphoneos26.1 SDK 构建，
-//  却主动退回了旧设计系统）。UIKit 走 NSBundle 读这个 key，这里把它屏蔽掉。
-//
-//  两个入口统一返回 @NO。infoDictionary 调用很频繁，处理后的字典按源字典缓存。
-// ============================================================
-static BOOL WCLGIsMainBundle(NSBundle *b) {
-	return b == [NSBundle mainBundle];
-}
-
-static NSDictionary *WCLGPatchedInfoDictionary(NSDictionary *src) {
-	static NSDictionary *cachedSrc = nil;
-	static NSDictionary *cachedPatched = nil;
-	static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
-
-	os_unfair_lock_lock(&lock);
-	if (cachedSrc != src) {
-		NSMutableDictionary *m = [src mutableCopy];
-		if (WCLGShouldPatchDesign()) {
-			m[kWCLGDesignKey] = @NO;
-		}
-		m[kTFSpotlightInfoActionKey] = TFSpotlightInfoActionNames();
-		cachedPatched = [m copy];
-		cachedSrc = src;
-	}
-	NSDictionary *result = cachedPatched;
-	os_unfair_lock_unlock(&lock);
-	return result;
-}
-
-%group WCLGBundle
-
-%hook NSBundle
-
-- (id)objectForInfoDictionaryKey:(NSString *)key {
-	if (!WCLGIsMainBundle(self)) {
-		return %orig;
-	}
-	if ([key isEqualToString:kWCLGDesignKey] && WCLGShouldPatchDesign()) {
-		return @NO;
-	}
-	if ([key isEqualToString:kTFSpotlightInfoActionKey]) {
-		return TFSpotlightInfoActionNames();
-	}
-	return %orig;
-}
-
-- (NSDictionary *)infoDictionary {
-	NSDictionary *d = %orig;
-	if (WCLGIsMainBundle(self) &&
-		((WCLGShouldPatchDesign() && d[kWCLGDesignKey] != nil) ||
-		 d[kTFSpotlightInfoActionKey] == nil)) {
-		return WCLGPatchedInfoDictionary(d);
-	}
-	return d;
-}
-
-%end
-
-%end // WCLGBundle
-
-// ============================================================
-//  关掉底栏附近和顶部的滚动边缘效果
-//
-//  UIKit.ScrollEdgeEffectView 是系统给可滚动内容边缘加的模糊/渐隐，让内容滚到
-//  浮动栏底下时柔化过渡。底栏一透明，下边缘那个就露出来了（实测位于
-//  {0,782},{420,130}，正好压在底栏 y=822..912 下面）。
-//
-//  处理两类实例，都在窗口坐标下判断：
-//    · 底部：frame 与 MMTabBar 的 frame 相交（看和底栏的关系而不是屏幕位置，
-//            所以没有底栏的页面，比如推入的聊天页，底部不受影响）
-//    · 顶部：frame 的上沿落在 状态栏 + 导航栏 的区域内
-//  其余位置的边缘效果（页面中间的小滚动区域等）保持系统原生观感。
-//
-//  · 底栏引用：MMTabBar 在布局/上屏时登记（弱引用）。
-//  · 边缘视图登记在弱表里，底栏出现、隐藏、重新布局时统一刷新，
-//    所以不依赖两者谁先布局。
-//  · 记下 UIKit 自己想要的 hidden 值，底栏离开后能还原，而不是永远藏着。
-// ============================================================
-static __weak UITabBar *sWCLGTabBar;
-static BOOL sWCLGApplyingEdgeHidden = NO; // 只在主线程使用
-static const void *kWCLGEdgeIntendedKey = &kWCLGEdgeIntendedKey;
-
-static NSHashTable<UIView *> *WCLGEdgeViews(void) {
-	static NSHashTable<UIView *> *table;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		table = [NSHashTable weakObjectsHashTable];
-	});
-	return table;
-}
-
-// 导航栏高度（不含状态栏）。微信自绘的导航栏更高的话改这里。
-static const CGFloat kWCLGNavBarHeight = 44.0;
-
-// 顶部：边缘视图的上沿落在 状态栏 + 导航栏 区域内（1pt 容差）
-static BOOL WCLGIsTopEdgeView(UIView *v, UIWindow *w) {
-	CGRect viewRect = [v convertRect:v.bounds toView:w];
-	if (CGRectIsEmpty(viewRect)) return NO; // 还没布局
-	CGFloat bandBottom = w.safeAreaInsets.top + kWCLGNavBarHeight;
-	return CGRectGetMinY(viewRect) <= bandBottom + 1.0 &&
-		   CGRectGetMaxY(viewRect) > 1.0;
-}
-
-// 底部：边缘视图和当前底栏重叠
-static BOOL WCLGOverlapsTabBar(UIView *v, UIWindow *w) {
-	UITabBar *bar = sWCLGTabBar;
-	if (!bar || bar.window != w || bar.hidden) return NO;
-
-	CGRect barRect = [bar convertRect:bar.bounds toView:w];
-	CGRect viewRect = [v convertRect:v.bounds toView:w];
-	CGRect inter = CGRectIntersection(barRect, viewRect);
-	return !CGRectIsNull(inter) &&
-		   CGRectGetWidth(inter) > 1.0 &&
-		   CGRectGetHeight(inter) > 1.0;
-}
-
-static BOOL WCLGShouldHideEdgeView(UIView *v) {
-	UIWindow *w = v.window;
-	if (!w) return NO; // 还没上屏，等 layoutSubviews / didMoveToWindow 再判断
-	return WCLGIsTopEdgeView(v, w) || WCLGOverlapsTabBar(v, w);
-}
-
-// 目标状态 = UIKit 想要的 hidden || 位于底栏或顶部区域。只在不一致时才写。
-static void WCLGApplyEdgeHidden(UIView *v) {
-	NSNumber *intended = objc_getAssociatedObject(v, kWCLGEdgeIntendedKey);
-	BOOL want = intended.boolValue || WCLGShouldHideEdgeView(v);
-	if (v.hidden == want) return;
-
-	sWCLGApplyingEdgeHidden = YES;
-	v.hidden = want;
-	sWCLGApplyingEdgeHidden = NO;
-}
-
-static void WCLGRefreshEdgeViews(void) {
-	for (UIView *v in WCLGEdgeViews().allObjects) {
-		WCLGApplyEdgeHidden(v);
-	}
-}
-
-// MMTabBar 上屏/布局时调用：登记自己并刷新所有边缘视图
-static void WCLGTrackTabBar(UITabBar *bar) {
-	if (bar.window) {
-		sWCLGTabBar = bar;
-	} else if (sWCLGTabBar == bar) {
-		sWCLGTabBar = nil;
-	}
-	WCLGRefreshEdgeViews();
-}
-
-%group WCLGScrollEdge
-
-%hook ScrollEdgeEffectView
-
-// UIKit 自己怎么设都无效：和底栏重叠就强制 hidden。
-// 同时记下 UIKit 想要的值（我们自己写入时不记），底栏离开后好还原。
-- (void)setHidden:(BOOL)hidden {
-	if (!sWCLGApplyingEdgeHidden) {
-		objc_setAssociatedObject(self, kWCLGEdgeIntendedKey, @(hidden),
-								 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	}
-	%orig(hidden || WCLGShouldHideEdgeView(self));
-}
-
-// 上屏/布局时登记并按当前位置校正一次
-- (void)layoutSubviews {
-	%orig;
-	[WCLGEdgeViews() addObject:self];
-	WCLGApplyEdgeHidden(self);
-}
-
-- (void)didMoveToWindow {
-	%orig;
-	[WCLGEdgeViews() addObject:self];
-	WCLGApplyEdgeHidden(self);
-}
-
-%end
-
-%end // WCLGScrollEdge
-
-// ============================================================
 //  底栏下沉（iOS27 隐藏 home bar 后，把底栏整体下移填补底部留白）
 //
-//  独立于「原生液态底栏」开关，始终生效：hook MMTabBar setFrame: 拿到系统每次
+//  独立于其它界面开关，始终生效：hook UITabBar setFrame: 拿到系统每次
 //  摆底的原始 y，再整体下移 offset pt。sABOffsetting 防止在 setter 内改 self.frame
 //  递归累加；关闭开关时 offset=0，回到系统原始位置。
 // ============================================================
@@ -10954,144 +10692,32 @@ static BOOL TweakFixIsMainTabBar(UITabBar *bar) {
 %end
 %end // TweakFixTabBarOffset
 
-// ============================================================
-//  底栏 Hook
-//
-//  这个组只在开关打开、系统 >= iOS 26 时才会 %init，
-//  所以里面不需要再逐个检查开关。
-// ============================================================
-%group WCLGTabBar
+%group TweakFixSpotlightBundle
 
-%hook MMTabBar
+%hook NSBundle
 
-// --- 吞掉微信的 appearance 覆盖，保留系统默认（浮动玻璃的来源）---
-- (void)setStandardAppearance:(UITabBarAppearance *)appearance {
-	return;
+- (id)objectForInfoDictionaryKey:(NSString *)key {
+    if (self == [NSBundle mainBundle] &&
+        [key isEqualToString:kTFSpotlightInfoActionKey]) {
+        return TFSpotlightInfoActionNames();
+    }
+    return %orig;
 }
 
-- (void)setScrollEdgeAppearance:(UITabBarAppearance *)appearance {
-	return;
-}
-
-- (void)setBackgroundImage:(UIImage *)image {
-	return;
-}
-
-- (void)setShadowImage:(UIImage *)image {
-	return;
-}
-
-- (void)setBarTintColor:(UIColor *)color {
-	return;
-}
-
-// 背景色：只挡不透明的
-- (void)setBackgroundColor:(UIColor *)color {
-	if (color && CGColorGetAlpha(color.CGColor) > 0.01) return;
-	%orig;
-}
-
-// --- 布局后：摘背景容器 + 对齐图标 ---
-- (void)layoutSubviews {
-	%orig;
-	WCLGApplyFixes(self);
-	WCLGTrackTabBar(self);
-}
-
-- (void)didMoveToWindow {
-	%orig;
-	WCLGResetBarChrome(self);
-	WCLGTrackTabBar(self);
-}
-
-// 底栏显示/隐藏时，重叠关系变了，刷新边缘视图
-- (void)setHidden:(BOOL)hidden {
-	%orig;
-	WCLGRefreshEdgeViews();
-}
-
-- (void)didMoveToSuperview {
-	%orig;
-	WCLGResetBarChrome(self);
-}
-
-- (void)traitCollectionDidChange:(UITraitCollection *)previous {
-	%orig;
-	WCLGResetBarChrome(self);
+- (NSDictionary *)infoDictionary {
+    NSDictionary *d = %orig;
+    if (self == [NSBundle mainBundle] && d[kTFSpotlightInfoActionKey] == nil) {
+        NSMutableDictionary *m = [d mutableCopy] ?: [NSMutableDictionary dictionary];
+        m[kTFSpotlightInfoActionKey] = TFSpotlightInfoActionNames();
+        return [m copy];
+    }
+    return d;
 }
 
 %end
 
-// MMTabBarController 是 UITabBarController，别干预它的原生行为。
-// 只挂钩微信自己的按钮重排：重排后 item 可能回到全宽网格，
-// 这里立刻重新摘容器、确认底色、对齐，不必等下一轮 bar 布局。
-%hook MMTabBarController
+%end // TweakFixSpotlightBundle
 
-- (void)relayoutButtons:(BOOL)animated {
-	%orig;
-	UITabBar *bar = self.tabBar;
-	WCLGResetBarChrome(bar);
-	WCLGApplyFixes(bar);
-}
-
-// --- 随滚动收纳 ---
-// 微信自己也可能设这个属性（它的二进制里有 setTabBarMinimizeBehavior:），
-// 所以直接在 setter 上强制成我们要的值，谁设都一样。
-- (void)setTabBarMinimizeBehavior:(NSInteger)behavior {
-	%orig(WCLGMinimizeBehaviorValue());
-}
-
-- (void)viewDidLoad {
-	%orig;
-	WCLGSetMinimizeBehavior(self);
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-	%orig;
-	WCLGSetMinimizeBehavior(self);
-}
-
-%end
-
-%end // WCLGTabBar
-
-// ============================================================
-//  入口
-//
-//  统一在这里把关：系统太旧或开关关闭就什么都不装，微信保持原样。
-//  NSBundle 的 hook 要尽早装，赶在 UIKit 读取 Info.plist 之前。
-// ============================================================
-%ctor {
-	// Spotlight 按钮声明必须始终安装，不能被底栏/iOS26 开关挡住。
-	%init(WCLGBundle);
-
-	if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 26) return;
-	if (!WCLGEnabled()) return;
-
-	%init(WCLGTabBar);
-
-	// 收纳动画期间要靠胶囊自己的 layout 来驱动对齐
-	Class platterCls = NSClassFromString(@"UIKit._UITabBarItemPlatterView");
-	if (!platterCls) platterCls = objc_getClass("_TtC5UIKit24_UITabBarItemPlatterView");
-	if (platterCls) {
-		WCLGLog(@"platter class resolved: %@", NSStringFromClass(platterCls));
-		%init(WCLGPlatter, UITabBarItemPlatterView = platterCls);
-	} else {
-		WCLGLog(@"platter class NOT found — minimize tracking disabled");
-	}
-
-	// 首选 ObjC 名（实测能解析到）。备选的 mangled 名是从内部类
-	// _TtCC5UIKit20...BackdropView 推导的，**从未验证过**，
-	// 留着是防将来 ObjC 名解析方式变了，成本为零。
-	Class edgeCls = NSClassFromString(@"UIKit.ScrollEdgeEffectView");
-	if (!edgeCls) edgeCls = objc_getClass("_TtC5UIKit20ScrollEdgeEffectView");
-	if (edgeCls) {
-		%init(WCLGScrollEdge, ScrollEdgeEffectView = edgeCls);
-	} else {
-		// 微信或系统升级后类名变了，在这里留痕，别静默失败
-		WCLGLog(@"ScrollEdgeEffectView not found, edge effect stays on");
-	}
-}
 %group TweakFixTop
 
 // 禁用顶部导航栏按钮的液态玻璃包裹（屏蔽 UIDesignRequiresCompatibility 的副作用）。
@@ -11203,10 +10829,27 @@ static void TweakFixTopDeGlaze(UINavigationBar *bar) {
 // 安装基础 hook 组（NSURLSessionConfiguration / WKWebView + 顶部去液态）——group 定义在文件中部，故在此末尾 ctor 统一 init
 #pragma mark - 微信后台常驻
 
+%group TweakFixVideoMirror
+%hook TRTCVideoConfig
+- (BOOL)isRemoteMirrorEnabled {
+    if (VideoCallMirrorEnabled()) {
+        return YES;
+    }
+    return %orig;
+}
+%end
+%end
+
 static NSUInteger gTweakFixBackgroundTask = UIBackgroundTaskInvalid;
 
 static AVAudioPlayer *gTweakFixSilencePlayer = nil;
 static NSTimer *gTweakFixKeepAliveTimer = nil;
+
+static NSString *TweakFixKeepAliveStateDescription(void) {
+    return [NSString stringWithFormat:@"开关=%@ 音频=%@",
+            KeepAliveEnabled() ? @"开" : @"关",
+            (gTweakFixSilencePlayer && gTweakFixSilencePlayer.isPlaying) ? @"播放中" : @"未播放"];
+}
 
 // 生成 2 秒静音 WAV（22050Hz / 单声道 / 16bit），用于后台保活
 static NSURL *TweakFixSilentAudioURL(void) {
@@ -11246,6 +10889,9 @@ void TweakFixKeepAliveAudioStart(void) {
         if (gTweakFixSilencePlayer && gTweakFixSilencePlayer.isPlaying) {
             return;
         }
+        if (gTweakFixSilencePlayer && !gTweakFixSilencePlayer.isPlaying) {
+            gTweakFixSilencePlayer.currentTime = 0;
+        }
         AVAudioSession *session = [AVAudioSession sharedInstance];
         [session setCategory:AVAudioSessionCategoryPlayback
                   withOptions:AVAudioSessionCategoryOptionMixWithOthers
@@ -11279,6 +10925,14 @@ void TweakFixKeepAliveAudioStop(void) {
         TweakFixLog(@"[KeepAlive] 停止静音音频异常：%@", e.reason);
     }
     TweakFixLog(@"[KeepAlive] 静音音频已停止");
+}
+
+void TweakFixKeepAliveDisable(void) {
+    if (gTweakFixBackgroundTask != UIBackgroundTaskInvalid) {
+        [[UIApplication sharedApplication] endBackgroundTask:gTweakFixBackgroundTask];
+        gTweakFixBackgroundTask = UIBackgroundTaskInvalid;
+    }
+    TweakFixKeepAliveAudioStop();
 }
 
 static void TweakFixKeepAliveAudioEnsure(void) {
@@ -11335,6 +10989,14 @@ static void TweakFixSetupKeepAlive(void) {
             TweakFixKeepAliveAudioStart();
         }
     }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        if (KeepAliveEnabled()) {
+            TweakFixKeepAliveTick();
+        }
+    }];
     [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification
                                                       object:nil
                                                        queue:[NSOperationQueue mainQueue]
@@ -11342,6 +11004,8 @@ static void TweakFixSetupKeepAlive(void) {
         NSNumber *type = note.userInfo[AVAudioSessionInterruptionTypeKey];
         if (type.integerValue == AVAudioSessionInterruptionTypeEnded) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                AVAudioSession *session = [AVAudioSession sharedInstance];
+                [session setActive:YES error:nil];
                 TweakFixKeepAliveAudioEnsure();
             });
         }
@@ -11376,10 +11040,12 @@ static void TweakFixSetupKeepAlive(void) {
 
 %ctor {
     %init(TweakFixBase);
+    %init(TweakFixSpotlightBundle);
     %init(TweakFixTop);
     %init(TweakFixTabBarOffset); // 底栏下沉：独立于液态开关，始终生效
     %init(TweakFixForwardHook);
     %init(TweakFixLogicCapture); // 捕获最近打开的聊天控制器，用于图片按会话名定位
+    %init(TweakFixVideoMirror);
 
     // 本地发送 API：跟随配置启停（默认开启，端口 8787）
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

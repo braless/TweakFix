@@ -15,3 +15,24 @@ TweakFix.dylib
 member.jpg
 ticket.jpg
 traffic.jpg
+
+# Local backup files
+.*.before-*
+*.bak
+
+# Frida/debug scripts and analysis
+/analysis/
+hook_*.js
+find_panel_classes.js
+list_methods.js
+trace_*.js
+
+# Logs/temp
+*.log
+
+# Unused WCTabBarGlass support files
+WCGAboutSection.h
+WCGAboutSection.m
+WCGSupportPanel.h
+WCGSupportPanel.m
+WCGWechatRewardCode.h
