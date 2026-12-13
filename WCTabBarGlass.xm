@@ -9,6 +9,7 @@ static NSString *const WCEnabled = @"com.mjh.wctabbarglass.enabled";
 static NSString *const WCHideLargeText = @"com.mjh.wctabbarglass.hideLargeText";
 static NSString *const WCCapsule = @"com.mjh.wctabbarglass.capsule";
 static NSString *const WCCapsuleHaptic = @"com.mjh.wctabbarglass.capsule.haptic";
+static NSString *const WCRim = @"com.mjh.wctabbarglass.rim";
 static char WCStateKey, WCBarSnapshotKey, WCCompositedSnapshotKey;
 static char WCCapsuleStateKey, WCCapsuleScrollKey;
 static const CGFloat WCGCapsuleSize = 44.0;
@@ -24,6 +25,8 @@ extern "C" BOOL WCTabBarGlassEnabled(void);
 extern "C" BOOL WCTabBarGlassCapsuleEnabled(void);
 extern "C" BOOL WCTabBarGlassCapsuleHapticEnabled(void);
 extern "C" void WCTabBarGlassSetCapsuleHapticEnabled(BOOL enabled);
+extern "C" BOOL WCTabBarGlassRimEnabled(void);
+extern "C" void WCTabBarGlassSetRimEnabled(BOOL enabled);
 extern "C" float WCTabBarGlassCapsuleParameterValue(NSInteger parameter);
 extern "C" void WCTabBarGlassSetCapsuleParameterValue(NSInteger parameter, float value);
 
@@ -1250,6 +1253,7 @@ static void WCLayout(UIView *bar) {
         [state.plate addSubview:blurView];
         [state.plate addSubview:state.baseFill];
         state.rim = WCArtwork(WCRimStart,WCRimEnd,32);
+        state.rim.hidden = !WCTabBarGlassRimEnabled();
         [state.plate addSubview:state.rim];
         state.selection = [UIView new];
         [state.plate addSubview:state.selection];
@@ -1455,6 +1459,7 @@ static void WCLayout(UIView *bar) {
             state.wash.colors = @[(id)[washColor colorWithAlphaComponent:0].CGColor,(id)[washColor colorWithAlphaComponent:0.6].CGColor];
             if (state.wash != bar.layer.sublayers.firstObject) [bar.layer insertSublayer:state.wash atIndex:0];
             state.rim.frame = CGRectInset(state.plate.bounds,-2,-2);
+            state.rim.hidden = !WCTabBarGlassRimEnabled();
             state.wash.opacity = opacity;
             state.rim.alpha = opacity;
             state.blur.hidden = solid || fraction == 0;
@@ -1996,6 +2001,16 @@ extern "C" void WCTabBarGlassSetCapsuleParameterValue(NSInteger parameter, float
     WCRefresh();
 }
 
+extern "C" BOOL WCTabBarGlassRimEnabled(void) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:WCRim];
+    return value ? [value boolValue] : YES;
+}
+
+extern "C" void WCTabBarGlassSetRimEnabled(BOOL enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:WCRim];
+    WCRefresh();
+}
+
 extern "C" BOOL WCTabBarGlassHideLargeText(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:WCHideLargeText];
 }
@@ -2030,6 +2045,7 @@ extern "C" void WCTabBarGlassResetParameters(void) {
     [defaults removeObjectForKey:@"com.mjh.wctabbarglass.capsule.hapticStrength"];
     [defaults removeObjectForKey:@"com.mjh.wctabbarglass.capsule.autoDelay"];
     [defaults removeObjectForKey:@"com.mjh.wctabbarglass.capsule.haptic"];
+    [defaults removeObjectForKey:@"com.mjh.wctabbarglass.rim"];
     WCGUpdateAutoCollapseTimer();
     WCRefresh();
 }

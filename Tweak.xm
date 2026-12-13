@@ -32,6 +32,8 @@ extern "C" BOOL WCTabBarGlassCapsuleEnabled(void);
 extern "C" void WCTabBarGlassSetCapsuleEnabled(BOOL enabled);
 extern "C" BOOL WCTabBarGlassCapsuleHapticEnabled(void);
 extern "C" void WCTabBarGlassSetCapsuleHapticEnabled(BOOL enabled);
+extern "C" BOOL WCTabBarGlassRimEnabled(void);
+extern "C" void WCTabBarGlassSetRimEnabled(BOOL enabled);
 extern "C" float WCTabBarGlassCapsuleParameterValue(NSInteger parameter);
 extern "C" void WCTabBarGlassSetCapsuleParameterValue(NSInteger parameter, float value);
 extern "C" BOOL WCTabBarGlassHideLargeText(void);
@@ -4287,29 +4289,26 @@ static void TweakFixUINavigationBarLayoutSubviews(id self, SEL _cmd) {
     }
 }
 
-static BOOL g_registered = NO;
-
-static void RegisterTweakFixPlugin(WCPluginsMgr *mgr) {
-    if (g_registered || !mgr) {
+static void RegisterTweakFixPlugin(void) {
+    Class managerClass = NSClassFromString(@"WCPluginsMgr");
+    if (!managerClass) {
+        TweakFixLog(@"[TweakFix] WCPluginsMgr 不存在，跳过插件页注册");
         return;
     }
-    g_registered = YES;
+
     @try {
-        [mgr registerControllerWithTitle:@"请求拦截" version:kPluginVersion controller:@"TweakFixSettingsViewController"];
-        TweakFixLog(@"[TweakFix] registered controller into WCPluginsMgr");
+        WCPluginsMgr *manager = [managerClass sharedInstance];
+        if (!manager) {
+            TweakFixLog(@"[TweakFix] WCPluginsMgr sharedInstance 为空，跳过插件页注册");
+            return;
+        }
+        [manager registerControllerWithTitle:@"请求拦截"
+                                     version:kPluginVersion
+                                  controller:@"TweakFixSettingsViewController"];
+        TweakFixLog(@"[TweakFix] 已通过 WCPluginsMgr 注册插件页");
     } @catch (NSException *exception) {
-        TweakFixLog(@"[TweakFix] WCPluginsMgr register failed: %@", exception);
+        TweakFixLog(@"[TweakFix] WCPluginsMgr 注册失败：%@", exception);
     }
-}
-
-static IMP orig_WCPluginsMgrInit;
-
-static id TweakFixWCPluginsMgrInit(id self, SEL _cmd) {
-    self = ((id (*)(id, SEL))orig_WCPluginsMgrInit)(self, _cmd);
-    if (self) {
-        RegisterTweakFixPlugin(self);
-    }
-    return self;
 }
 
 // 默认拦截 URL 列表
@@ -6014,20 +6013,6 @@ typedef NS_ENUM(NSInteger, TweakFixSection) {
 %end
 %end
 
-static NSString *TweakFixForwardSectionTitle(NSInteger section) {
-    switch (section) {
-        case TweakFixSectionInterface:   return @"界面显示";
-        case TweakFixSectionCallKit:     return @"语音来电";
-        case TweakFixSectionChat:        return @"聊天显示";
-        case TweakFixSectionResponse:    return @"拦截响应";
-        case TweakFixSectionBrowser:     return @"浏览器";
-        case TweakFixSectionFileManager: return @"文件管理";
-        case TweakFixSectionForward:     return @"消息转发";
-        case TweakFixSectionURLs:        return @"拦截 URL";
-        default:                           return @"请求拦截";
-    }
-}
-
 // 卡片背景只放在 backgroundView，不插入 contentView。
 // 这样 textLabel/detailTextLabel、系统箭头、UISwitch 仍使用系统原生布局，
 // 不会被自定义容器裁剪或遮挡。
@@ -6074,7 +6059,65 @@ static NSString *TweakFixForwardSectionTitle(NSInteger section) {
     NSMutableArray *_urls;
     NSInteger _displaySection; // <0 表示一级菜单；>=0 只显示该分区
 }
+static char kTweakFixNavAppearanceCapturedKey;
+static char kTweakFixNavStandardAppearanceKey;
+static char kTweakFixNavScrollEdgeAppearanceKey;
+static char kTweakFixNavCompactAppearanceKey;
 static char kTweakFixNavTranslucentKey;
+static char kTweakFixNavTintColorKey;
+static char kTweakFixNavBarTintColorKey;
+static char kTweakFixNavStyleAppliedKey;
+static const NSInteger kTweakFixNavigationBackButtonTag = 0x54574642;
+
+static void TweakFixCaptureNavigationBarAppearance(UINavigationBar *bar) {
+    if (!bar || [objc_getAssociatedObject(bar, &kTweakFixNavAppearanceCapturedKey) boolValue]) {
+        return;
+    }
+    objc_setAssociatedObject(bar, &kTweakFixNavAppearanceCapturedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (@available(iOS 13.0, *)) {
+        objc_setAssociatedObject(bar, &kTweakFixNavStandardAppearanceKey,
+                                 bar.standardAppearance ?: [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bar, &kTweakFixNavScrollEdgeAppearanceKey,
+                                 bar.scrollEdgeAppearance ?: [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bar, &kTweakFixNavCompactAppearanceKey,
+                                 bar.compactAppearance ?: [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    objc_setAssociatedObject(bar, &kTweakFixNavTranslucentKey, @(bar.translucent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavTintColorKey,
+                             bar.tintColor ?: [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavBarTintColorKey,
+                             bar.barTintColor ?: [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void TweakFixRestoreNavigationBarAppearance(UINavigationBar *bar) {
+    if (!bar || ![objc_getAssociatedObject(bar, &kTweakFixNavAppearanceCapturedKey) boolValue]) {
+        return;
+    }
+    if (@available(iOS 13.0, *)) {
+        id standard = objc_getAssociatedObject(bar, &kTweakFixNavStandardAppearanceKey);
+        id scrollEdge = objc_getAssociatedObject(bar, &kTweakFixNavScrollEdgeAppearanceKey);
+        id compact = objc_getAssociatedObject(bar, &kTweakFixNavCompactAppearanceKey);
+        if (standard && standard != [NSNull null]) bar.standardAppearance = standard;
+        if (scrollEdge && scrollEdge != [NSNull null]) bar.scrollEdgeAppearance = scrollEdge;
+        bar.compactAppearance = compact == [NSNull null] ? nil : compact;
+    }
+    NSNumber *translucent = objc_getAssociatedObject(bar, &kTweakFixNavTranslucentKey);
+    if (translucent) bar.translucent = translucent.boolValue;
+    id tintColor = objc_getAssociatedObject(bar, &kTweakFixNavTintColorKey);
+    id barTintColor = objc_getAssociatedObject(bar, &kTweakFixNavBarTintColorKey);
+    bar.tintColor = tintColor == [NSNull null] ? nil : tintColor;
+    bar.barTintColor = barTintColor == [NSNull null] ? nil : barTintColor;
+
+    objc_setAssociatedObject(bar, &kTweakFixNavAppearanceCapturedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavStandardAppearanceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavScrollEdgeAppearanceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavCompactAppearanceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavTranslucentKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavTintColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavBarTintColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kTweakFixNavStyleAppliedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static UIColor *TweakFixCardColor(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
         if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) {
@@ -6159,12 +6202,65 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
     return self;
 }
 
+- (void)TweakFixInstallNavigationBackButton {
+    if (!self.navigationController || self.navigationController.viewControllers.count <= 1) {
+        return;
+    }
+
+    UIButton *button = [self.navigationItem.leftBarButtonItem.customView isKindOfClass:[UIButton class]]
+        ? (UIButton *)self.navigationItem.leftBarButtonItem.customView
+        : nil;
+    if (button && button.tag == kTweakFixNavigationBackButtonTag) {
+        button.tintColor = UIColor.labelColor;
+        self.navigationItem.hidesBackButton = YES;
+        return;
+    }
+
+    UIImageSymbolConfiguration *configuration =
+        [UIImageSymbolConfiguration configurationWithPointSize:14
+                                                        weight:UIImageSymbolWeightRegular];
+    UIImage *arrow = [[UIImage systemImageNamed:@"chevron.backward"
+                              withConfiguration:configuration]
+                      imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.tag = kTweakFixNavigationBackButtonTag;
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button.widthAnchor constraintEqualToConstant:44].active = YES;
+    [button.heightAnchor constraintEqualToConstant:44].active = YES;
+    button.tintColor = UIColor.labelColor;
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [button setImage:arrow forState:UIControlStateNormal];
+    [button addTarget:self
+               action:@selector(TweakFixNavigationBackTapped:)
+     forControlEvents:UIControlEventTouchUpInside];
+    button.accessibilityLabel = @"返回";
+
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithCustomView:button];
+    self.navigationItem.hidesBackButton = YES;
+}
+
+- (void)TweakFixNavigationBackTapped:(id)sender {
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = _displaySection >= 0 ? TweakFixForwardSectionTitle(_displaySection) : @"请求拦截";
+    BOOL isSubmenu = _displaySection >= 0;
+    // 一级菜单保留标题；二级菜单不显示标题，也不让返回按钮带出插件名称。
+    self.title = isSubmenu ? @"" : @"请求拦截";
+    self.navigationItem.backButtonTitle = @"";
+    if (@available(iOS 14.0, *)) {
+        self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+    }
+    // 一级和二级菜单共用同一个自定义返回项，保证图标尺寸、基线和点击区域完全一致。
+    [self TweakFixInstallNavigationBackButton];
     // 右上角“圆圈感叹号”：点击弹出全部设置说明
     UIImage *infoIcon = [UIImage systemImageNamed:@"info.circle"];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:infoIcon style:UIBarButtonItemStylePlain target:self action:@selector(TweakFixShowHelp)];
+    UIBarButtonItem *infoItem = [[UIBarButtonItem alloc] initWithImage:infoIcon style:UIBarButtonItemStylePlain target:self action:@selector(TweakFixShowHelp)];
+    // 使用系统前景色（日间黑、夜间白），避免导航栏 tintColor 把它染成蓝色。
+    infoItem.tintColor = UIColor.labelColor;
+    self.navigationItem.rightBarButtonItem = infoItem;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     id stored = [defaults objectForKey:kURLsKey];
     if (stored == nil) {
@@ -6205,6 +6301,11 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
 - (void)TweakFixApplyNavStyle {
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (!bar) return;
+    TweakFixCaptureNavigationBarAppearance(bar);
+    if ([objc_getAssociatedObject(bar, &kTweakFixNavStyleAppliedKey) boolValue]) {
+        bar.tintColor = UIColor.labelColor;
+        return;
+    }
     UIColor *navBg = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
         if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) {
             return [UIColor colorWithRed:17.0/255.0 green:17.0/255.0 blue:17.0/255.0 alpha:1.0]; // (17,17,17)
@@ -6216,42 +6317,63 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
         [app configureWithOpaqueBackground];
         app.backgroundColor = navBg;
         app.shadowColor = [UIColor clearColor];
+        UIColor *buttonColor = UIColor.labelColor;
+        NSDictionary *buttonAttributes = @{ NSForegroundColorAttributeName: buttonColor };
+        app.buttonAppearance.normal.titleTextAttributes = buttonAttributes;
+        app.buttonAppearance.highlighted.titleTextAttributes = buttonAttributes;
+        app.backButtonAppearance.normal.titleTextAttributes = buttonAttributes;
+        app.backButtonAppearance.highlighted.titleTextAttributes = buttonAttributes;
+        app.doneButtonAppearance.normal.titleTextAttributes = buttonAttributes;
+        app.doneButtonAppearance.highlighted.titleTextAttributes = buttonAttributes;
         bar.standardAppearance = app;
         bar.scrollEdgeAppearance = app;
         if (bar.compactAppearance) bar.compactAppearance = app;
+        bar.tintColor = buttonColor;
         // 兼容低版本设置 barTintColor（部分微信容器仍读取 barTintColor）
         bar.barTintColor = navBg;
     } else {
-        if (!objc_getAssociatedObject(self, &kTweakFixNavTranslucentKey)) {
-            objc_setAssociatedObject(self, &kTweakFixNavTranslucentKey, @(bar.translucent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
         bar.translucent = NO;
+        bar.tintColor = UIColor.labelColor;
         bar.barTintColor = navBg;
     }
+    objc_setAssociatedObject(bar, &kTweakFixNavStyleAppliedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self TweakFixInstallNavigationBackButton];
     [self TweakFixApplyNavStyle];
     [self.tableView reloadData];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
-    // 还原导航栏，避免影响微信其它页面
-    UINavigationBar *bar = self.navigationController.navigationBar;
-    if (bar) {
-        NSNumber *orig = objc_getAssociatedObject(self, &kTweakFixNavTranslucentKey);
-        if (orig) bar.translucent = orig.boolValue;
-        if (@available(iOS 13.0, *)) {
-            // 还原为默认透明外观（微信自身的导航栏会再覆盖），避免我们的配色残留
-            UINavigationBarAppearance *def = [[UINavigationBarAppearance alloc] init];
-            [def configureWithTransparentBackground];
-            bar.standardAppearance = def;
-            bar.scrollEdgeAppearance = def;
-        }
-        bar.barTintColor = nil;
-    }
     [super viewWillDisappear:animated];
+
+    UINavigationController *navigationController = self.navigationController;
+    if (!navigationController) {
+        return;
+    }
+
+    // 一级和二级菜单共用同一套导航栏外观。只在真正离开插件页面时恢复，
+    // 避免 push/pop 动画开始瞬间先恢复默认样式而造成颜色和布局闪动。
+    void (^restoreIfLeavingPlugin)(void) = ^{
+        for (UIViewController *controller in navigationController.viewControllers) {
+            if ([controller isKindOfClass:[TweakFixSettingsViewController class]]) {
+                return;
+            }
+        }
+        TweakFixRestoreNavigationBarAppearance(navigationController.navigationBar);
+    };
+
+    if (navigationController.transitionCoordinator) {
+        [navigationController.transitionCoordinator
+            animateAlongsideTransition:nil
+                            completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            restoreIfLeavingPlugin();
+        }];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), restoreIfLeavingPlugin);
+    }
 }
 
 - (NSArray<NSArray<NSNumber *> *> *)ab_groups {
@@ -6272,8 +6394,8 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
                 @[@0, @1],               // 卡包
                 @[@2, @3],               // 支付与订阅号
                 @[@4, @5, @6, @7, @8, @9], // 已读
-                @[@10, @11, @12, @13, @14, @15, @16, @17, @18, @19, @20, @21, @22, @23, @24], // 底栏与界面
-                @[@25, @26],              // 消息自动已读
+                @[@10, @11, @12, @13, @14, @15, @16, @17, @18, @19, @20, @21, @22], // 底栏与界面
+                @[@23, @24],              // 消息自动已读
             ];
         case TweakFixSectionCallKit:
             return @[@[@0, @1, @2, @3, @4, @5], @[@6, @7, @8]];  // 系统来电 / 勿扰模式
@@ -6561,32 +6683,6 @@ static NSString *TweakFixPluginHelpText(void) {
         } else if (row == 10) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"顶部去液态";
-            cell.detailTextLabel.text = @"去掉顶部按钮的液态玻璃包裹（需重启生效）";
-            cell.textLabel.textColor = UIColor.labelColor;
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = TopLiquidEnabled();
-            [sw addTarget:self action:@selector(topLiquidSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
-        } else if (row == 11) {
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"底栏下沉";
-            cell.detailTextLabel.text = @"iOS27 隐藏 home bar 后下移底栏，填补底部留白";
-            cell.textLabel.textColor = UIColor.labelColor;
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = TabBarOffsetEnabled();
-            [sw addTarget:self action:@selector(tabBarOffsetSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
-        } else if (row == 12) {
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-            cell.textLabel.text = @"下沉距离";
-            cell.textLabel.textColor = UIColor.labelColor;
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld pt（0~80）", (long)TabBarOffsetValue()];
-        } else if (row == 13) {
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"启用底栏玻璃";
             cell.detailTextLabel.text = @"启用 WCTabBarGlass 原生液态底栏";
             cell.textLabel.textColor = UIColor.labelColor;
@@ -6595,7 +6691,20 @@ static NSString *TweakFixPluginHelpText(void) {
             sw.on = WCTabBarGlassEnabled();
             [sw addTarget:self action:@selector(wcGlassEnabledSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (row == 14) {
+        } else if (row == 11) {
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"底栏边框高光";
+            cell.detailTextLabel.text = @"显示玻璃底栏周围边框/高光";
+            cell.textLabel.textColor = glassOn ? UIColor.labelColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.textColor = glassOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = glassOn && WCTabBarGlassRimEnabled();
+            sw.enabled = glassOn;
+            [sw addTarget:self action:@selector(wcGlassRimSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+            cell.alpha = glassOn ? 1.0 : 0.5;
+        } else if (row == 12) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"隐藏底栏文字标签";
@@ -6606,7 +6715,7 @@ static NSString *TweakFixPluginHelpText(void) {
             sw.on = WCTabBarGlassHideLargeText();
             [sw addTarget:self action:@selector(wcGlassHideLargeTextSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (row == 15) {
+        } else if (row == 13) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"胶囊收纳";
@@ -6619,10 +6728,10 @@ static NSString *TweakFixPluginHelpText(void) {
             [sw addTarget:self action:@selector(wcGlassCapsuleSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
             cell.alpha = glassOn ? 1.0 : 0.5;
-        } else if (row >= 16 && row <= 18) {
+        } else if (row >= 14 && row <= 16) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            NSInteger parameter = row - 16;
+            NSInteger parameter = row - 14;
             UISlider *slider = [[UISlider alloc] init];
             slider.tag = parameter;
             [slider addTarget:self action:@selector(wcGlassParameterSliderChanged:) forControlEvents:UIControlEventValueChanged];
@@ -6642,7 +6751,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.textLabel.textColor = UIColor.labelColor;
             cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
             cell.accessoryView = slider;
-        } else if (row == 19) {
+        } else if (row == 17) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
@@ -6659,7 +6768,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
             cell.accessoryView = slider;
             cell.alpha = capsuleOn ? 1.0 : 0.5;
-        } else if (row == 20) {
+        } else if (row == 18) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
@@ -6676,7 +6785,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
             cell.accessoryView = slider;
             cell.alpha = capsuleOn ? 1.0 : 0.5;
-        } else if (row == 21) {
+        } else if (row == 19) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
@@ -6690,7 +6799,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
             cell.accessoryView = sw;
             cell.alpha = capsuleOn ? 1.0 : 0.5;
-        } else if (row == 22) {
+        } else if (row == 20) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled() && WCTabBarGlassCapsuleHapticEnabled();
@@ -6707,7 +6816,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
             cell.accessoryView = slider;
             cell.alpha = capsuleOn ? 1.0 : 0.5;
-        } else if (row == 23) {
+        } else if (row == 21) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             BOOL capsuleOn = glassOn && WCTabBarGlassCapsuleEnabled();
@@ -6724,7 +6833,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.detailTextLabel.textColor = capsuleOn ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
             cell.accessoryView = slider;
             cell.alpha = capsuleOn ? 1.0 : 0.5;
-        } else if (row == 24) {
+        } else if (row == 22) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"恢复默认参数";
@@ -6732,7 +6841,7 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.textLabel.textColor = UIColor.labelColor;
             cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
             cell.accessoryView = nil;
-        } else if (row == 25) {
+        } else if (row == 23) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"消息自动已读";
@@ -6743,7 +6852,7 @@ static NSString *TweakFixPluginHelpText(void) {
             sw.on = AutoReadMessagesEnabled();
             [sw addTarget:self action:@selector(autoReadMessagesSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (row == 26) {
+        } else if (row == 24) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.text = @"自动已读范围";
@@ -7062,16 +7171,12 @@ static NSString *TweakFixPluginHelpText(void) {
         [self editMainReadSpeed];
         return;
     }
-    if (sec == TweakFixSectionInterface && row == 12) {
-        [self editTabBarOffset];
-        return;
-    }
-    if (sec == TweakFixSectionInterface && row == 24) {
+    if (sec == TweakFixSectionInterface && row == 22) {
         WCTabBarGlassResetParameters();
         [self.tableView reloadData];
         return;
     }
-    if (sec == TweakFixSectionInterface && row == 26) {
+    if (sec == TweakFixSectionInterface && row == 24) {
         [self editAutoReadMessagesMinutes];
         return;
     }
@@ -7422,6 +7527,16 @@ static NSString *TweakFixPluginHelpText(void) {
     [self.tableView reloadData];
 }
 
+- (void)wcGlassRimSwitchChanged:(UISwitch *)sender {
+    if (!WCTabBarGlassEnabled()) {
+        sender.on = NO;
+        return;
+    }
+    WCTabBarGlassSetRimEnabled(sender.on);
+    TweakFixLog(@"[TweakFix] 底栏边框高光：%@", sender.on ? @"开启" : @"关闭");
+    [self.tableView reloadData];
+}
+
 - (void)wcGlassCapsuleSwitchChanged:(UISwitch *)sender {
     if (!WCTabBarGlassEnabled()) {
         sender.on = NO;
@@ -7439,7 +7554,7 @@ static NSString *TweakFixPluginHelpText(void) {
 }
 
 - (void)wcCapsuleParameterSliderChanged:(UISlider *)sender {
-    NSArray *rows = @[@19, @20, @22, @23];
+    NSArray *rows = @[@17, @18, @20, @21];
     NSArray *params = @[@0, @1, @2, @3];
     NSInteger idx = sender.tag;
     if (idx < 0 || idx >= 4) return;
@@ -7476,7 +7591,7 @@ static NSString *TweakFixPluginHelpText(void) {
 - (void)wcGlassParameterSliderChanged:(UISlider *)sender {
     NSInteger parameter = sender.tag;
     WCTabBarGlassSetParameterValue(parameter, sender.value);
-    NSIndexPath *path = [self ab_visibleIndexPathForLogicalRow:16 + parameter];
+    NSIndexPath *path = [self ab_visibleIndexPathForLogicalRow:14 + parameter];
     UITableViewCell *cell = path ? [self.tableView cellForRowAtIndexPath:path] : nil;
     if (cell) {
         if (parameter == 0) {
@@ -10212,6 +10327,7 @@ static void TweakFixInstallRevokeHooks(void) {
     TweakFixMigrateLegacyDefaults();
     TweakFixLog(@"[TweakFix] loaded into %@", NSProcessInfo.processInfo.processName);
     TweakFixLog(@"[TweakFix] 日志文件：%@", TweakFixLogFilePath());
+    RegisterTweakFixPlugin();
     // 语音来电勿扰模式：系统级兜底，避免微信不走 CXProvider 上报时完全不触发。
     dispatch_async(dispatch_get_main_queue(), ^{
         TweakFixInstallDNDCallObserver();
@@ -10279,12 +10395,6 @@ static void TweakFixInstallRevokeHooks(void) {
     Class navBarClass = NSClassFromString(@"UINavigationBar");
     if (navBarClass) {
         MSHookMessageEx(navBarClass, @selector(layoutSubviews), (IMP)&TweakFixUINavigationBarLayoutSubviews, (IMP *)&orig_UINavigationBarLayoutSubviews);
-    }
-
-    // 微信插件收纳：注册到 微信->我->插件 页面
-    Class mgrClass = NSClassFromString(@"WCPluginsMgr");
-    if (mgrClass) {
-        MSHookMessageEx(mgrClass, @selector(init), (IMP)&TweakFixWCPluginsMgrInit, (IMP *)&orig_WCPluginsMgrInit);
     }
 
     // 拍一拍 / 群待办 过滤
@@ -10530,14 +10640,7 @@ static void TweakFixInstallRevokeHooks(void) {
     TweakFixInstallPluginsInjectCompatHooks();
 #endif
 
-    // 兜底：WCPluginsMgr 类延迟加载时，稍后主动注册一次
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!g_registered) {
-            id cls = NSClassFromString(@"WCPluginsMgr");
-            if (cls) {
-                RegisterTweakFixPlugin([cls sharedInstance]);
-            }
-        }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (SpotlightContactsEnabled()) {
             [[TweakFixSpotlightIndexer sharedIndexer] refreshIfNeeded];
         }
