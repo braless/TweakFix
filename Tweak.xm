@@ -26,6 +26,22 @@
 #include <stdlib.h>
 #include <time.h>
 
+// Linux clang 不带 compiler-rt 的可用性检查实现，@available 会生成对
+// __isPlatformVersionAtLeast 的未定义引用，dyld 加载时直接 SIGABRT
+// （2026-12-30 崩溃日志：symbol not found in flat namespace）。
+// 这里自带一份实现；Mac 上 Apple clang 链接时归档库不会重复拉入。
+extern "C" int __isPlatformVersionAtLeast(uint32_t platform, uint32_t major, uint32_t minor, uint32_t subminor) {
+    (void)platform;
+    static NSOperatingSystemVersion current;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        current = [NSProcessInfo processInfo].operatingSystemVersion;
+    });
+    if (current.majorVersion != (NSInteger)major) return current.majorVersion > (NSInteger)major;
+    if (current.minorVersion != (NSInteger)minor) return current.minorVersion > (NSInteger)minor;
+    return current.patchVersion >= (NSInteger)subminor;
+}
+
 extern "C" BOOL WCTabBarGlassEnabled(void);
 extern "C" void WCTabBarGlassSetEnabled(BOOL enabled);
 extern "C" BOOL WCTabBarGlassCapsuleEnabled(void);
@@ -91,6 +107,10 @@ static NSString *const kMainReadSpeedKey = @"TweakFixMainReadSpeed";
 static NSString *const kAutoReadMessagesKey = @"TweakFixAutoReadMessages";
 static NSString *const kAutoReadMessagesMinutesKey = @"TweakFixAutoReadMessagesMinutes";
 static NSString *const kAutoReadMessagesLastKey = @"TweakFixAutoReadMessagesLast";
+static NSString *const kIndependentCardKey = @"TweakFixIndependentCard";
+static NSString *const kBlockXiaoWeiKey = @"TweakFixBlockXiaoWei";
+static NSString *const kBlockWorksKey = @"TweakFixBlockWorks";
+static NSString *const kBlockShopKey = @"TweakFixBlockShop";
 static NSString *const kTopLiquidKey = @"TweakFixTopLiquid";
 static NSString *const kTabBarOffsetKey = @"TweakFixTabBarOffset";
 static NSString *const kTabBarOffsetValueKey = @"TweakFixTabBarOffsetValue";
@@ -179,6 +199,25 @@ static BOOL BrowserURLHideEnabled(void) {
 // 恢复旧版卡包页面：默认关闭
 static BOOL OldCardPageEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:kOldCardPageKey];
+}
+
+// 以下四项移植自 J5100/WxOpt（只抄功能）：原版默认全开，
+// 这里按 TweakFix 其它开关的习惯改成默认关闭，需要时手动打开。
+// 独立卡包：「我」页「服务」下显示原生卡包入口
+static BOOL IndependentCardEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kIndependentCardKey];
+}
+// 屏蔽小薇：隐藏入口（加号面板 / 左上角眼睛 / 聊天浮窗）并拦截小薇页面
+static BOOL BlockXiaoWeiEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kBlockXiaoWeiKey];
+}
+// 屏蔽作品：隐藏「我」页「作品」行
+static BOOL BlockWorksEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kBlockWorksKey];
+}
+// 屏蔽小店：隐藏「我」页「小店与卡包」行
+static BOOL BlockShopEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kBlockShopKey];
 }
 
 // 付款页面（收付款码页）在付款方式“零钱”后显示真实余额：默认关闭
@@ -6392,6 +6431,7 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
         case TweakFixSectionInterface:
             return @[
                 @[@0, @1],               // 卡包
+                @[@25, @26, @27, @28],   // 入口显示（WxOpt 移植）
                 @[@2, @3],               // 支付与订阅号
                 @[@4, @5, @6, @7, @8, @9], // 已读
                 @[@10, @11, @12, @13, @14, @15, @16, @17, @18, @19, @20, @21, @22], // 底栏与界面
@@ -6431,7 +6471,7 @@ static void TweakFixApplyCardStyle(UITableView *tableView, UITableViewCell *cell
     }
     switch (_displaySection) {
         case TweakFixSectionMaster:      return @[@"总开关"];
-        case TweakFixSectionInterface:   return @[@"卡包", @"支付与订阅号", @"已读", @"底栏与界面", @"消息自动已读"];
+        case TweakFixSectionInterface:   return @[@"卡包", @"入口显示", @"支付与订阅号", @"已读", @"底栏与界面", @"消息自动已读"];
         case TweakFixSectionCallKit:     return @[@"系统来电", @"勿扰模式"];
         case TweakFixSectionChat:        return @[@"群聊显示", @"通讯录", @"其他", @"拦截撤回"];
         case TweakFixSectionResponse:    return @[@"拦截响应"];
@@ -6494,6 +6534,9 @@ static NSString *TweakFixPluginHelpText(void) {
     @"【界面】\n"
     @"· 旧版卡包：微信把“卡包”热更新成了“小店与卡包”，开启后点击卡包回到旧版卡包首页（优惠券/会员卡/交通卡/票证）。\n"
     @"· 卡包页面实现：旧版卡包首页各入口实际跳转的页面类。\n"
+    @"· 独立卡包：在“我”页“服务”下显示卡包入口（开着“旧版卡包”时点它进旧版首页，否则走微信原生卡包路由）。\n"
+    @"· 屏蔽小薇：隐藏小薇入口（加号面板、主界面左上角眼睛、聊天浮窗）并拦截小薇页面；匹配规则也可能命中客服或公众号对话，正常对话打不开时请关闭。\n"
+    @"· 屏蔽作品 / 屏蔽小店：隐藏“我”页的“作品”行 / “小店与卡包”行。以上四项改动后重进“我”页生效。\n"
     @"· 付款页余额：收付款码页在“零钱”后显示真实剩余金额。\n"
     @"· 屏蔽服务号文章：订阅号消息流下方资讯文章（该页为 Flutter 渲染，原生屏蔽可能不生效）。\n"
     @"· 长按标题已读：公众号列表页长按/双击标题，一键把全部公众号未读标记为已读。\n"
@@ -6566,9 +6609,9 @@ static NSString *TweakFixPluginHelpText(void) {
         }
         nav.preservesSuperviewLayoutMargins = NO;
         nav.layoutMargins = UIEdgeInsetsMake(0, 28, 0, 28);
-        static NSString *const names[8] = { @"界面显示", @"语音来电", @"聊天显示", @"拦截响应",
+        static NSString *const names[8] = { @"布局与显示", @"语音来电", @"聊天显示", @"拦截响应",
                                             @"浏览器", @"文件管理", @"消息转发", @"拦截 URL" };
-        static NSString *const subs[8]  = { @"卡包 / 已读 / 底栏", @"强制系统来电", @"拍一拍 / 群待办 / 拦截撤回", @"响应格式与内容",
+        static NSString *const subs[8]  = { @"卡包 / 小薇 / 已读 / 底栏", @"强制系统来电", @"拍一拍 / 群待办 / 拦截撤回", @"响应格式与内容",
                                             @"隐藏内置浏览器网址", @"目录浏览与日志", @"Webhook、白名单、/send", @"前缀 / 泛匹配规则" };
         NSInteger idx = MIN(MAX(row - 1, 0), 7);
         nav.textLabel.text = names[idx];
@@ -6860,6 +6903,35 @@ static NSString *TweakFixPluginHelpText(void) {
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld 分钟", (long)AutoReadMessagesMinutes()];
             cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
             cell.accessoryView = nil;
+        } else if (row >= 25 && row <= 28) {
+            // WxOpt 移植四开关，样式沿用本页其它开关行
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            UISwitch *sw = [[UISwitch alloc] init];
+            if (row == 25) {
+                cell.textLabel.text = @"独立卡包";
+                cell.detailTextLabel.text = @"“我”页“服务”下显示卡包入口（改动后重进“我”页生效）";
+                sw.on = IndependentCardEnabled();
+                [sw addTarget:self action:@selector(independentCardSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            } else if (row == 26) {
+                cell.textLabel.text = @"屏蔽小薇";
+                cell.detailTextLabel.text = @"隐藏小薇入口并拦截小薇页面";
+                sw.on = BlockXiaoWeiEnabled();
+                [sw addTarget:self action:@selector(blockXiaoWeiSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            } else if (row == 27) {
+                cell.textLabel.text = @"屏蔽作品";
+                cell.detailTextLabel.text = @"隐藏“我”页“作品”行（改动后重进“我”页生效）";
+                sw.on = BlockWorksEnabled();
+                [sw addTarget:self action:@selector(blockWorksSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            } else {
+                cell.textLabel.text = @"屏蔽小店";
+                cell.detailTextLabel.text = @"隐藏“我”页“小店与卡包”行（改动后重进“我”页生效）";
+                sw.on = BlockShopEnabled();
+                [sw addTarget:self action:@selector(blockShopSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            }
+            cell.accessoryView = sw;
         }
     } else if (sec == TweakFixSectionCallKit) {
         cell.textLabel.textColor = UIColor.labelColor;
@@ -7401,6 +7473,26 @@ static NSString *TweakFixPluginHelpText(void) {
 - (void)oldCardPageSwitchChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kOldCardPageKey];
     TweakFixLog(@"[TweakFix] 恢复旧版卡包：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)independentCardSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kIndependentCardKey];
+    TweakFixLog(@"[TweakFix] 独立卡包：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)blockXiaoWeiSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockXiaoWeiKey];
+    TweakFixLog(@"[TweakFix] 屏蔽小薇：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)blockWorksSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockWorksKey];
+    TweakFixLog(@"[TweakFix] 屏蔽作品：%@", sender.on ? @"开启" : @"关闭");
+}
+
+- (void)blockShopSwitchChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:kBlockShopKey];
+    TweakFixLog(@"[TweakFix] 屏蔽小店：%@", sender.on ? @"开启" : @"关闭");
 }
 
 - (void)payBalanceSwitchChanged:(UISwitch *)sender {
@@ -8941,6 +9033,401 @@ static void TweakFixOnCardsEntryClicked(id self, SEL _cmd) {
     }
 }
 
+// ============ WxOpt 功能移植（J5100/WxOpt，只抄功能不抄样式）============
+// 独立卡包 / 屏蔽小薇 / 屏蔽作品 / 屏蔽小店，开关在「布局与显示 → 入口显示」。
+// 与原版一致：小薇立即生效，其余三项改动后重进「我」页（表格重建）生效。
+
+// 只 hook 目标类自身：自己实现则直接替换；仅继承则在目标类上补覆盖方法，
+// 不误改公共父类（原版 v1.1.1 修过的坑）。
+static IMP TweakFixHookOwnMethod(Class cls, SEL sel, IMP replacement) {
+    if (!cls || !sel || !replacement) return NULL;
+    unsigned int count = 0;
+    Method *list = class_copyMethodList(cls, &count);
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(list[i]) == sel) {
+            IMP old = method_setImplementation(list[i], replacement);
+            free(list);
+            return old;
+        }
+    }
+    free(list);
+    Method inherited = class_getInstanceMethod(cls, sel);
+    if (!inherited) return NULL;
+    const char *types = method_getTypeEncoding(inherited);
+    IMP old = method_getImplementation(inherited);
+    return class_addMethod(cls, sel, replacement, types) ? old : NULL;
+}
+
+static id TweakFixIvarValue(id obj, const char *name) {
+    if (!obj || !name) return nil;
+    Class cls = [obj class];
+    while (cls) {
+        Ivar iv = class_getInstanceVariable(cls, name);
+        if (iv) return object_getIvar(obj, iv);
+        cls = class_getSuperclass(cls);
+    }
+    return nil;
+}
+
+// ---- 独立卡包：「我」页第一个非空分组第一行（服务）之后插入「卡包」行 ----
+
+static NSString *const kTweakFixIndependentCardMark = @"tweakfix_independent_card_row";
+
+static NSArray *TweakFixSectionCells(id section) {
+    SEL sel = NSSelectorFromString(@"getAllCells");
+    if (![section respondsToSelector:sel]) return nil;
+    id cells = ((id (*)(id, SEL))objc_msgSend)(section, sel);
+    return [cells isKindOfClass:[NSArray class]] ? cells : nil;
+}
+
+static BOOL TweakFixMoreHasIndependentCard(id mgr) {
+    SEL allSec = NSSelectorFromString(@"getAllSections");
+    if (![mgr respondsToSelector:allSec]) return NO;
+    SEL getU = NSSelectorFromString(@"getUserInfoValueForKey:");
+    for (id sec in ((id (*)(id, SEL))objc_msgSend)(mgr, allSec)) {
+        for (id cell in TweakFixSectionCells(sec)) {
+            if ([cell respondsToSelector:getU]) {
+                id v = ((id (*)(id, SEL, id))objc_msgSend)(cell, getU, kTweakFixIndependentCardMark);
+                if ([v boolValue]) return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static void TweakFixModifyMoreVC(id vc) {
+    @try {
+        if (!IndependentCardEnabled()) return;
+        id mgr = TweakFixIvarValue(vc, "m_tableViewMgr");
+        SEL allSec = NSSelectorFromString(@"getAllSections");
+        if (!mgr || ![mgr respondsToSelector:allSec]) return;
+        if (TweakFixMoreHasIndependentCard(mgr)) return;
+        NSArray *secs = ((id (*)(id, SEL))objc_msgSend)(mgr, allSec);
+        if (![secs isKindOfClass:[NSArray class]] || secs.count == 0) return;
+
+        Class cellCls = objc_getClass("WCTableViewNormalCellManager");
+        SEL make = NSSelectorFromString(@"normalCellForSel:target:title:detail:image:accessoryType:");
+        if (!cellCls || ![cellCls respondsToSelector:make]) return;
+        UIImage *icon = [UIImage systemImageNamed:@"creditcard.fill"];
+        if (icon) {
+            icon = [icon imageWithTintColor:[UIColor systemGreenColor]
+                              renderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
+        id cell = ((id (*)(id, SEL, SEL, id, id, id, id, long long))objc_msgSend)(
+            cellCls, make, NSSelectorFromString(@"tweakfix_openIndependentCard:"),
+            vc, @"卡包", (id)nil, icon, (long long)1);
+        if (!cell) return;
+        SEL addU = NSSelectorFromString(@"addUserInfoValue:forKey:");
+        if ([cell respondsToSelector:addU]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(cell, addU, @YES, kTweakFixIndependentCardMark);
+        }
+        for (id sec in secs) {
+            NSArray *cells = TweakFixSectionCells(sec);
+            if (cells.count > 0) {
+                NSInteger idx = (cells.count > 1) ? 1 : (NSInteger)cells.count;
+                SEL insert = NSSelectorFromString(@"insertCell:atIndex:");
+                SEL add = NSSelectorFromString(@"addCell:");
+                if ([sec respondsToSelector:insert]) {
+                    ((void (*)(id, SEL, id, NSInteger))objc_msgSend)(sec, insert, cell, idx);
+                } else if ([sec respondsToSelector:add]) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(sec, add, cell);
+                } else {
+                    return;
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    SEL reload = NSSelectorFromString(@"reloadTableView");
+                    if ([mgr respondsToSelector:reload]) ((void (*)(id, SEL))objc_msgSend)(mgr, reload);
+                });
+                TweakFixLog(@"[TweakFix] 独立卡包入口已插入「我」页");
+                break;
+            }
+        }
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[TweakFix] 独立卡包插入异常：%@", exception.reason);
+    }
+}
+
+// 点击独立卡包：开着旧版卡包走自建首页，否则走微信原生卡包路由
+static void TweakFixOpenIndependentCard(id self, SEL _cmd, id sender) {
+    @try {
+        if (OldCardPageEnabled()) {
+            TweakFixOnCardsEntryClicked(self, _cmd);
+            return;
+        }
+        UINavigationController *nav = [self isKindOfClass:[UIViewController class]]
+            ? ((UIViewController *)self).navigationController : nil;
+        if (!nav) {
+            UIViewController *root = [UIApplication sharedApplication].keyWindow.rootViewController;
+            if ([root isKindOfClass:[UITabBarController class]]) {
+                UIViewController *sel = ((UITabBarController *)root).selectedViewController;
+                nav = sel.navigationController ?: (UINavigationController *)sel;
+            } else if ([root isKindOfClass:[UINavigationController class]]) {
+                nav = (UINavigationController *)root;
+            }
+        }
+        Class reg = objc_getClass("MMUIRouteRegistry");
+        SEL route = NSSelectorFromString(@"openCardHolderWeAppWithNavigationController:");
+        if (nav && reg && [reg respondsToSelector:route]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(reg, route, nav);
+            return;
+        }
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[TweakFix] 独立卡包打开异常，回退原生入口：%@", exception.reason);
+    }
+    if (orig_MoreViewControllerOnCardsEntryClicked) {
+        orig_MoreViewControllerOnCardsEntryClicked(self, _cmd);
+    }
+}
+
+static void (*orig_MoreAddWCMallSection)(id, SEL);
+static void TweakFixMoreAddWCMallSection(id self, SEL _cmd) {
+    if (orig_MoreAddWCMallSection) orig_MoreAddWCMallSection(self, _cmd);
+    TweakFixModifyMoreVC(self);
+}
+
+static void (*orig_MoreViewWillAppear)(id, SEL, BOOL);
+static void TweakFixMoreViewWillAppear(id self, SEL _cmd, BOOL animated) {
+    if (orig_MoreViewWillAppear) orig_MoreViewWillAppear(self, _cmd, animated);
+    TweakFixModifyMoreVC(self);
+}
+
+// ---- 屏蔽作品 / 小店：按 cell 的 _dr_viewId 过滤 ----
+
+static BOOL TweakFixIsBlockedProfileViewId(NSString *viewId) {
+    if (viewId.length == 0) return NO;
+    if ([viewId isEqualToString:@"wx_profile_ecs_shop_entrance"]) return BlockShopEnabled();
+    if ([viewId isEqualToString:@"wx_profile_finder_entrance"]) return BlockWorksEnabled();
+    return NO;
+}
+
+static NSString *TweakFixProfileCellViewId(id cell) {
+    id v = TweakFixIvarValue(cell, "_dr_viewId");
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+
+static void (*orig_SectionAddCell)(id, SEL, id);
+static void TweakFixSectionAddCell(id self, SEL _cmd, id cell) {
+    if (TweakFixIsBlockedProfileViewId(TweakFixProfileCellViewId(cell))) return;
+    if (orig_SectionAddCell) orig_SectionAddCell(self, _cmd, cell);
+}
+
+static void (*orig_SectionInsertCell)(id, SEL, id, NSInteger);
+static void TweakFixSectionInsertCell(id self, SEL _cmd, id cell, NSInteger idx) {
+    if (TweakFixIsBlockedProfileViewId(TweakFixProfileCellViewId(cell))) return;
+    if (orig_SectionInsertCell) orig_SectionInsertCell(self, _cmd, cell, idx);
+}
+
+// ---- 屏蔽小薇 ----
+
+static BOOL TweakFixIsXiaoWeiName(NSString *name) {
+    if (name.length == 0) return NO;
+    NSString *low = name.lowercaseString;
+    return [low containsString:@"xiaowei"] || [low containsString:@"chatbot"];
+}
+
+// 加号面板数据源：构建条目时直接跳过「问小微」
+static BOOL (*orig_MsgSendOpEntryXiaoWei)(id, SEL);
+static BOOL TweakFixMsgSendOpEntryXiaoWei(id self, SEL _cmd) {
+    if (BlockXiaoWeiEnabled()) return NO;
+    return orig_MsgSendOpEntryXiaoWei ? orig_MsgSendOpEntryXiaoWei(self, _cmd) : NO;
+}
+
+static void (*orig_OnXiaoWeiButtonClicked)(id, SEL, id);
+static void TweakFixOnXiaoWeiButtonClicked(id self, SEL _cmd, id sender) {
+    if (BlockXiaoWeiEnabled()) {
+        TweakFixLog(@"[TweakFix] 拦截加号面板小薇点击");
+        return;
+    }
+    if (orig_OnXiaoWeiButtonClicked) orig_OnXiaoWeiButtonClicked(self, _cmd, sender);
+}
+
+// 聊天页小薇浮动入口：场景判断直接返回不允许
+static BOOL (*orig_IsAskXiaoweiFloatAllowed)(id, SEL);
+static BOOL TweakFixIsAskXiaoweiFloatAllowed(id self, SEL _cmd) {
+    if (BlockXiaoWeiEnabled()) return NO;
+    return orig_IsAskXiaoweiFloatAllowed ? orig_IsAskXiaoweiFloatAllowed(self, _cmd) : NO;
+}
+
+// 主界面左上角小薇眼睛（MainFrameLeftBarView）：不生成图标并禁用交互
+static void TweakFixClearXiaoWeiLeftBar(id bar) {
+    if (!bar || !BlockXiaoWeiEnabled() || ![bar isKindOfClass:[UIView class]]) return;
+    id icon = TweakFixIvarValue(bar, "_iconView");
+    if ([icon isKindOfClass:[UIImageView class]]) ((UIImageView *)icon).image = nil;
+    for (NSString *name in @[@"_cbtAsstHomeReddotView", @"_educationLabel", @"_newbieAnimationView"]) {
+        id sub = TweakFixIvarValue(bar, name.UTF8String);
+        if ([sub isKindOfClass:[UIView class]]) ((UIView *)sub).hidden = YES;
+    }
+    ((UIView *)bar).userInteractionEnabled = NO;
+    ((UIView *)bar).accessibilityElementsHidden = YES;
+}
+
+static void (*orig_RefreshLeftBarIcon)(id, SEL);
+static void TweakFixRefreshLeftBarIcon(id self, SEL _cmd) {
+    if (BlockXiaoWeiEnabled()) {
+        TweakFixClearXiaoWeiLeftBar(self);
+        return;
+    }
+    if (orig_RefreshLeftBarIcon) orig_RefreshLeftBarIcon(self, _cmd);
+    id icon = TweakFixIvarValue(self, "_iconView");
+    if ([icon isKindOfClass:[UIImageView class]]) ((UIImageView *)icon).hidden = NO;
+    if ([self isKindOfClass:[UIView class]]) {
+        ((UIView *)self).userInteractionEnabled = YES;
+        ((UIView *)self).accessibilityElementsHidden = NO;
+    }
+}
+
+// 拦截小薇页面 push（类名含 xiaowei / chatbot）
+static void (*orig_NavPushViewController)(id, SEL, UIViewController *, BOOL);
+static void TweakFixNavPushViewController(id self, SEL _cmd, UIViewController *vc, BOOL animated) {
+    @try {
+        if (BlockXiaoWeiEnabled() && vc && TweakFixIsXiaoWeiName(NSStringFromClass([vc class]))) {
+            TweakFixLog(@"[TweakFix] 拦截小薇 push：%@", NSStringFromClass([vc class]));
+            return;
+        }
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[TweakFix] 小薇 push 拦截异常：%@", exception.reason);
+    }
+    if (orig_NavPushViewController) orig_NavPushViewController(self, _cmd, vc, animated);
+}
+
+// 小薇页面已打开时自动关闭（兜底）
+static void (*orig_XiaoWeiPageWillAppear)(id, SEL, BOOL);
+static void TweakFixXiaoWeiPageWillAppear(id self, SEL _cmd, BOOL animated) {
+    if (orig_XiaoWeiPageWillAppear) orig_XiaoWeiPageWillAppear(self, _cmd, animated);
+    @try {
+        if (!BlockXiaoWeiEnabled() || !TweakFixIsXiaoWeiName(NSStringFromClass([self class]))) return;
+        UIViewController *vc = (UIViewController *)self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (vc.navigationController && vc.navigationController.topViewController == vc) {
+                [vc.navigationController popViewControllerAnimated:NO];
+            } else if (vc.presentingViewController) {
+                [vc dismissViewControllerAnimated:NO completion:nil];
+            }
+        });
+    } @catch (NSException *exception) {
+        TweakFixLog(@"[TweakFix] 小薇页面自动关闭异常：%@", exception.reason);
+    }
+}
+
+// 兜底扫一遍：把仍冒出来的小薇相关视图藏掉
+static void TweakFixHideXiaoWeiViews(UIView *view, int depth) {
+    if (!view || depth > 48 || !BlockXiaoWeiEnabled()) return;
+    @try {
+        NSString *cls = NSStringFromClass([view class]);
+        if ([cls isEqualToString:@"MainFrameLeftBarView"]) {
+            TweakFixClearXiaoWeiLeftBar(view);
+        } else if (TweakFixIsXiaoWeiName(cls) && !view.hidden) {
+            view.hidden = YES;
+        }
+    } @catch (NSException *exception) {}
+    for (UIView *sub in view.subviews) TweakFixHideXiaoWeiViews(sub, depth + 1);
+}
+
+static void TweakFixSweepXiaoWei(void) {
+    if (!BlockXiaoWeiEnabled()) return;
+    for (UIWindow *window in [UIApplication sharedApplication].windows) {
+        if (!window.isHidden) TweakFixHideXiaoWeiViews(window, 0);
+    }
+}
+
+static void TweakFixInstallWxOptHooks(void) {
+    static BOOL moreInstalled = NO, sectionInstalled = NO, pushInstalled = NO;
+    static BOOL pageInstalled = NO, entryInstalled = NO, clickInstalled = NO;
+    static BOOL floatInstalled = NO, leftBarInstalled = NO, timerStarted = NO;
+    IMP old = NULL;
+
+    // 「我」页：独立卡包插行
+    Class more = objc_getClass("MoreViewController");
+    if (more && !moreInstalled) {
+        class_addMethod(more, NSSelectorFromString(@"tweakfix_openIndependentCard:"),
+                        (IMP)TweakFixOpenIndependentCard, "v@:@");
+        old = TweakFixHookOwnMethod(more, NSSelectorFromString(@"addWCMallSection"),
+                                    (IMP)TweakFixMoreAddWCMallSection);
+        if (old) orig_MoreAddWCMallSection = (void (*)(id, SEL))old;
+        old = TweakFixHookOwnMethod(more, @selector(viewWillAppear:),
+                                    (IMP)TweakFixMoreViewWillAppear);
+        if (old) orig_MoreViewWillAppear = (void (*)(id, SEL, BOOL))old;
+        moreInstalled = (orig_MoreAddWCMallSection != NULL || orig_MoreViewWillAppear != NULL);
+    }
+
+    // 作品 / 小店行过滤
+    Class section = objc_getClass("WCTableViewSectionManager");
+    if (section && !sectionInstalled) {
+        old = TweakFixHookOwnMethod(section, NSSelectorFromString(@"addCell:"),
+                                    (IMP)TweakFixSectionAddCell);
+        if (old) orig_SectionAddCell = (void (*)(id, SEL, id))old;
+        old = TweakFixHookOwnMethod(section, NSSelectorFromString(@"insertCell:atIndex:"),
+                                    (IMP)TweakFixSectionInsertCell);
+        if (old) orig_SectionInsertCell = (void (*)(id, SEL, id, NSInteger))old;
+        sectionInstalled = (orig_SectionAddCell != NULL && orig_SectionInsertCell != NULL);
+    }
+
+    // 小薇页面 push 拦截
+    if (!pushInstalled) {
+        old = TweakFixHookOwnMethod([UINavigationController class],
+                                    @selector(pushViewController:animated:),
+                                    (IMP)TweakFixNavPushViewController);
+        if (old) orig_NavPushViewController = (void (*)(id, SEL, UIViewController *, BOOL))old;
+        pushInstalled = (orig_NavPushViewController != NULL);
+    }
+    Class page = objc_getClass("ChatBotFlutterVoIPViewController");
+    if (page && !pageInstalled) {
+        old = TweakFixHookOwnMethod(page, @selector(viewWillAppear:),
+                                    (IMP)TweakFixXiaoWeiPageWillAppear);
+        if (old) orig_XiaoWeiPageWillAppear = (void (*)(id, SEL, BOOL))old;
+        pageInstalled = (orig_XiaoWeiPageWillAppear != NULL);
+    }
+
+    // 加号面板「问小微」：数据源跳过 + 点击兜底
+    Class entry = objc_getClass("MsgSendOpEntry");
+    if (entry && !entryInstalled) {
+        Method getter = class_getInstanceMethod(entry, NSSelectorFromString(@"xiaowei"));
+        const char *types = getter ? method_getTypeEncoding(getter) : NULL;
+        if (types && types[0] == 'B') {
+            old = TweakFixHookOwnMethod(entry, NSSelectorFromString(@"xiaowei"),
+                                        (IMP)TweakFixMsgSendOpEntryXiaoWei);
+            if (old) orig_MsgSendOpEntryXiaoWei = (BOOL (*)(id, SEL))old;
+        }
+        entryInstalled = (orig_MsgSendOpEntryXiaoWei != NULL);
+    }
+    Class input = objc_getClass("MMInputToolView");
+    if (input && !clickInstalled) {
+        old = TweakFixHookOwnMethod(input, NSSelectorFromString(@"onXiaoWeiButtonClicked:"),
+                                    (IMP)TweakFixOnXiaoWeiButtonClicked);
+        if (old) orig_OnXiaoWeiButtonClicked = (void (*)(id, SEL, id))old;
+        clickInstalled = (orig_OnXiaoWeiButtonClicked != NULL);
+    }
+
+    // 聊天页小薇浮窗 + 主界面左上角眼睛
+    Class base = objc_getClass("BaseMsgContentViewController");
+    if (base && !floatInstalled) {
+        old = TweakFixHookOwnMethod(base, NSSelectorFromString(@"isAskXiaoweiFloatButtonSceneAllowed"),
+                                    (IMP)TweakFixIsAskXiaoweiFloatAllowed);
+        if (old) orig_IsAskXiaoweiFloatAllowed = (BOOL (*)(id, SEL))old;
+        floatInstalled = (orig_IsAskXiaoweiFloatAllowed != NULL);
+    }
+    Class leftBar = objc_getClass("MainFrameLeftBarView");
+    if (leftBar && !leftBarInstalled) {
+        old = TweakFixHookOwnMethod(leftBar, NSSelectorFromString(@"refreshIconImage"),
+                                    (IMP)TweakFixRefreshLeftBarIcon);
+        if (old) orig_RefreshLeftBarIcon = (void (*)(id, SEL))old;
+        leftBarInstalled = (orig_RefreshLeftBarIcon != NULL);
+    }
+
+    if (!timerStarted) {
+        timerStarted = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            TweakFixSweepXiaoWei();
+            [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+                TweakFixSweepXiaoWei();
+            }];
+        });
+    }
+    TweakFixLog(@"[TweakFix] WxOpt 移植安装：我页=%d 行过滤=%d push=%d 小薇页=%d 加号=%d 点击=%d 浮窗=%d 左栏=%d",
+                moreInstalled, sectionInstalled, pushInstalled, pageInstalled,
+                entryInstalled, clickInstalled, floatInstalled, leftBarInstalled);
+}
+
 // 卡包首页数据落地前补齐入口（只 hook 目标类自己实现的方法）
 static void (*orig_SetMktCardHomePageResponse)(id, SEL, id);
 
@@ -10334,6 +10821,11 @@ static void TweakFixInstallRevokeHooks(void) {
     });
     // 撤回拦截需要在类可用时独立安装，不依赖 CMessageMgr。
     TweakFixInstallRevokeHooks();
+    // WxOpt 移植四功能：和原版一样延迟 2 秒再装 Hook，避开微信启动期
+    // （原版 v1.1.1 专门修过启动期钩子导致卡住/闪退的问题，不要提前装）。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        TweakFixInstallWxOptHooks();
+    });
 
     // 全局注册：覆盖 NSURLConnection 与默认 NSURLSession
     [NSURLProtocol registerClass:[TweakFixURLProtocol class]];
